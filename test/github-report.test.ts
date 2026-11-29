@@ -110,6 +110,24 @@ test("sample GitHub workflow grants pull-requests write and uploads the artifact
   assert.match(config, /flow-delta-github --in flow-delta-out/);
 });
 
+test("sample GitHub workflow pins a package version that ships every binary it calls", () => {
+  const config = readFileSync(join(process.cwd(), "examples", "github-actions.yml"), "utf8");
+  const pkg = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as {
+    version: string;
+    bin: Record<string, string>;
+  };
+  // ^0.3 installed 0.3.x, which predates flexipage-delta and the GitHub reporters.
+  const pin = /@syntax-syllogism\/flow-delta@\^(\d+)\.(\d+)/.exec(config);
+  assert.ok(pin, "workflow should pin the package with a caret range");
+  const [pinMajor, pinMinor] = [Number(pin[1]), Number(pin[2])];
+  const [curMajor, curMinor] = pkg.version.split(".").map(Number);
+  assert.ok(pinMajor === 0 && pinMinor >= 10, `pin ^${pinMajor}.${pinMinor} is older than 0.10`);
+  assert.ok(pinMajor < curMajor || (pinMajor === curMajor && pinMinor <= curMinor), "pin is newer than package.json");
+  for (const bin of config.matchAll(/node_modules\/\.bin\/([\w-]+)/g)) {
+    assert.ok(bin[1] in pkg.bin, `workflow calls ${bin[1]}, which package.json does not ship`);
+  }
+});
+
 test("main() resolves the PR number from GITHUB_EVENT_PATH and posts a comment", async () => {
   const inputDir = writeFixtureDir({
     "flow.diff.json": diffFixture({ addedNodes: 1 }),

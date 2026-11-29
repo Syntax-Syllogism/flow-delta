@@ -5,50 +5,36 @@ import starlightLinksValidator from "starlight-links-validator";
 import { remarkRelativeMdLinks, starlightPreset } from "@syntax-syllogism/docs-theme";
 import { fileURLToPath } from "node:url";
 
-const BASE = "/flow-delta/docs";
+import { base, sidebar, site } from "./sidebar.mjs";
+
 const DOCS_ROOT = fileURLToPath(new URL("../docs", import.meta.url));
 
 export default defineConfig({
-  site: "https://syntax-syllogism.com",
-  base: BASE,
+  site,
+  base,
   outDir: "./dist",
   trailingSlash: "always",
   markdown: {
     processor: unified({
-      remarkPlugins: [[remarkRelativeMdLinks, { base: BASE, docsRoot: DOCS_ROOT }]],
+      remarkPlugins: [[remarkRelativeMdLinks, { base, docsRoot: DOCS_ROOT }]],
     }),
   },
   integrations: [
     starlight({
       ...starlightPreset({
         title: "FlowDelta",
-        base: BASE,
+        base,
         toolSlug: "flow-delta",
         publicRepo: "Syntax-Syllogism/flow-delta",
         accent: "blue",
+        llmsTxt: {
+          summary:
+            "Visual and structured diffs of Salesforce Flow metadata (file, git, org, and as-built modes). CLI: `flow-delta` (npm `@syntax-syllogism/flow-delta`).",
+          intro:
+            "Agents can start with \"Using FlowDelta from an agent\" in the Using FlowDelta section.",
+        },
       }),
-      sidebar: [
-        {
-          label: "Quick start",
-          items: ["index", "getting-started", "salesforce-flow-primer"],
-        },
-        {
-          label: "Using FlowDelta",
-          items: ["cli", "metadata-io", "ci"],
-        },
-        {
-          label: "Understanding the system",
-          items: ["data-model", "architecture", "render", "flexipage"],
-        },
-        {
-          label: "Extending and customizing",
-          items: ["section-schemas", "extending-node-types", "publishing"],
-        },
-        {
-          label: "Development",
-          items: ["testing", "debugging", "vendoring", "docs-site"],
-        },
-      ],
+      sidebar,
     }),
     starlightLinksValidator(),
   ],

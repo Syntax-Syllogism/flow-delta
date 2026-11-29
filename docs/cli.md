@@ -33,7 +33,32 @@ npx @syntax-syllogism/flow-delta --as-built --org my-org --flow My_Flow --flow-v
 npx @syntax-syllogism/flow-delta --as-built --repo /path/to/repo --at v1.2 --path 'force-app/**/*.flow-meta.xml'
 ```
 
-Give exactly one of the three input forms. `--json` writes the machine-readable snapshot as `<flowName>.diff.json`, and `--out` picks the output directory. As-built mode can't be combined with diff version flags or with the interactive and changed-only options.
+Give exactly one of the three input forms. `--json` writes the machine-readable snapshot as `<flowName>.diff.json`, and `--out` picks the output directory. As-built mode can't be combined with diff version flags (`--old`, `--new`, `--from`, `--to`, `--from-version`, `--to-version`) or with `--interactive`, `--changed-only`, or `--keep`.
+
+### Explain a Flow
+
+Add `--format md` to an as-built command to print an execution outline on stdout. The outline starts with the trigger and indents decision outcomes, loop bodies, wait events, scheduled paths, and fault paths. A `→ go to` line refers to an element already listed, which also covers cycles. Elements the trigger can't reach are listed at the end under `Unreachable elements:`. A Flow with no start element prints `(no start element)` and then lists its elements flat.
+
+The outline is for reading. `--format json` still prints the compact snapshot of nodes and edges, so agents that need control flow should walk `edges` there.
+
+```bash
+flow-delta --as-built --file My_Flow.flow-meta.xml --format md
+flow-delta --as-built --org my-org --flow My_Flow --flow-version 3 --format md
+flow-delta --as-built --repo /path/to/repo --at v1.2 --path 'force-app/**/*.flow-meta.xml' --format md
+```
+
+```text
+## Account Before Save (Record-Triggered Flow, v3, Active)
+Trigger: Account · Before save · Create/Update
+Entry conditions: 1 filter
+1. Check Industry — Decision: 1 outcome + default
+  If Technology ($Record.Industry EqualTo "Technology"):
+    2. Set Rating — Assignment: $Record.Rating = "Hot"
+  Otherwise (Default Outcome):
+    End
+```
+
+Git globs print one outline per matching Flow, separated by blank lines. Use `--out` or `--json` to also write snapshot artifacts.
 
 ## File mode: compare two local files
 
@@ -88,9 +113,15 @@ npx @syntax-syllogism/flow-delta \
 
 The picker needs a TTY. In CI or any other non-interactive setting, pass `--flow`, `--from-version`, and `--to-version`.
 
-Org mode needs the Salesforce CLI (`sf`) at runtime. FlowDelta never handles Salesforce credentials, so sign in first with `sf org login web`. Errors are actionable for a missing `sf`, an unauthenticated org, an unknown flow, an unavailable version, and a legacy flow with no modern `<start>` element.
+FlowDelta uses `sfd` when available for faster org queries and retrieves, including as-built snapshots. Sign in first with `sf org login web`. Set `FLOW_DELTA_SF_CLI` to one of these values:
 
-On Windows, FlowDelta calls the Salesforce CLI through its `sf.cmd` shim. The shell that launches Node still has to have the Salesforce CLI on its `PATH`. If PowerShell finds `sf` but Git Bash doesn't, add the Salesforce CLI directory to Git Bash's `PATH`, or run the command from PowerShell.
+- `auto` (default) tries `sfd` first and retries a failed query or retrieve with `sf`.
+- `sf` always uses the Salesforce CLI.
+- `sfd` always uses `sfd` and reports its errors directly.
+
+Values are case-sensitive. Invalid values warn once and use `auto`. Set `FLOW_DELTA_DEBUG=1` to see fallback reasons on stderr. Fallback is silent by default. Errors cover a missing CLI, an unauthenticated org, an unknown Flow, an unavailable version, and a legacy Flow without a modern `<start>` element.
+
+On Windows, FlowDelta uses the `sfd.cmd` and `sf.cmd` shims. The shell that launches Node needs the CLI directories on its `PATH`. If PowerShell finds `sf` but Git Bash doesn't, add the Salesforce CLI directory to Git Bash's `PATH`, or run the command from PowerShell.
 
 ## Common flags
 
@@ -104,7 +135,7 @@ On Windows, FlowDelta calls the Salesforce CLI through its `sf.cmd` shim. The sh
 `--help` (or `-h`) prints the usage text. `--version` prints the binary name and the package version, then exits:
 
 ```bash
-npx flow-delta --version      # flow-delta 0.9.1
+npx flow-delta --version      # flow-delta 0.10.0
 ```
 
 All six binaries in the package support both flags: `flow-delta`, `flexipage-delta`, `flow-delta-gitlab`, `flow-delta-github`, `flexipage-delta-gitlab`, and `flexipage-delta-github`. `--version` is checked before any other argument is parsed, so it doesn't read inputs or write output, even when other flags are present. An unknown option exits with code 1 and an error message instead of a stack trace.
@@ -139,6 +170,24 @@ My_Flow: nodes 0 added, 0 deleted, 0 modified; edges 0 added, 0 deleted; flow at
 After the run, the CLI prints the absolute output directory, for example `Artifacts written to C:\path\to\flow-delta-out`.
 
 Failures don't spread. In git mode, if one flow fails to parse, the CLI logs an error and sets a non-zero exit code, but keeps going with the remaining flows.
+
+## Output for scripts and agents (`--format`)
+
+`--format md` prints a Markdown change report for comparisons and an [execution outline](#explain-a-flow) for as-built snapshots.
+`--format json` prints a single JSON document using the `flow-delta/compact@1` schema, including when Git mode finds multiple flows or no changes.
+Both formats work with file, Git, org, and as-built inputs. As-built JSON includes every element and connector in the snapshot.
+Use Markdown for reading and the versioned JSON schema for parsing.
+
+```bash
+flow-delta --old before.flow-meta.xml --new after.flow-meta.xml --format md
+flow-delta --org dev --flow My_Flow --from-version 1 --to-version 2 --format json
+```
+
+Stdout contains only the report. Flow summaries, progress, and errors go to stderr. Formatted org diffs require `--flow`, `--from-version`, and `--to-version`.
+`--format` cannot be combined with `--interactive`.
+
+With `--format`, pass `--out` to also write HTML or `--json` to write HTML and `<flowName>.diff.json`.
+`--json` uses `./flow-delta-out` when `--out` is omitted. The file still uses the existing `FlowDiff` schema that CI reporters read.
 
 ## Render fixture artifacts
 

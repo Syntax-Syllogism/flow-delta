@@ -13,7 +13,7 @@ FlowDelta is a TypeScript CLI that compares Salesforce Flow metadata and produce
 - npm, which comes with Node
 - git
 - Real Flow metadata to try it on (optional, but more fun)
-- The Salesforce CLI (`sf`) and an authenticated org alias, only for org mode and live org smoke checks
+- The Salesforce CLI (`sf`) and an authenticated org alias, only for org mode and live org smoke checks. `sfd` is optional; FlowDelta uses it when installed and falls back to `sf`.
 
 ## Set up
 
@@ -149,6 +149,6 @@ XML (after)  ┘              (build-model)├─► FlowDiff ─► layout ─�
 - [Architecture](architecture.md), for the pipeline.
 - [Rendering](render.md), for the interactive HTML.
 - The fixtures in `fixtures/diff/`, for real change patterns.
-- [CONTRIBUTING.md](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.10.0/CONTRIBUTING.md), for code style and PR expectations.
+- [CONTRIBUTING.md](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.11.0/CONTRIBUTING.md), for code style and PR expectations.
 
 Stuck? Try [Debugging and troubleshooting](debugging.md), or open an issue on [GitHub](https://github.com/Syntax-Syllogism/flow-delta/issues).

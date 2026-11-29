@@ -78,6 +78,17 @@ FlexiPageDelta has matching reporters. Use `flexipage-delta-gitlab` or `flexipag
 
 The GitHub reporter also accepts `--artifact-urls <manifest.json>` for live-render links you host yourself, such as R2 presigned URLs or Cloudflare Worker URLs. [docs/ci.md](docs/ci.md) has workflow recipes for GitLab and GitHub, private-repo artifact viewing, and smoke tests.
 
+## For agents
+
+Use `--format md` for a readable report or `--format json` for structured output. Both print to stdout without writing report files by default.
+
+```bash
+flow-delta --repo . --from origin/main --to HEAD --path 'force-app/**/*.flow-meta.xml' --changed-only --format md
+flow-delta --as-built --file force-app/main/default/flows/My_Flow.flow-meta.xml --format md
+```
+
+[Agent guide](https://syntax-syllogism.com/flow-delta/docs/agents/) · [Documentation index (llms.txt)](https://syntax-syllogism.com/flow-delta/docs/llms.txt)
+
 ## Development
 
 From a clone, FlowDelta runs as a TypeScript CLI through `tsx`. There's no build step:

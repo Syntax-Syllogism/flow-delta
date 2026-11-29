@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Flow xmlns="http://soap.sforce.com/2006/04/metadata">
+  <label>Process Accounts</label>
+  <processType>AutoLaunchedFlow</processType>
+  <status>Active</status>
+  <start>
+    <connector><targetReference>Loop_Accounts</targetReference></connector>
+  </start>
+  <loops>
+    <name>Loop_Accounts</name>
+    <label>Loop Accounts</label>
+    <collectionReference>Accounts</collectionReference>
+    <nextValueConnector><targetReference>Assign_Name</targetReference></nextValueConnector>
+    <noMoreValuesConnector><targetReference>Wait_For_Approval</targetReference></noMoreValuesConnector>
+  </loops>
+  <assignments>
+    <name>Assign_Name</name>
+    <label>Assign Name</label>
+    <assignmentItems>
+      <assignToReference>CurrentAccount.Name</assignToReference>
+      <operator>Assign</operator>
+      <value><stringValue>Reviewed</stringValue></value>
+    </assignmentItems>
+    <connector><targetReference>Loop_Accounts</targetReference></connector>
+  </assignments>
+  <waits>
+    <name>Wait_For_Approval</name>
+    <label>Wait for Approval</label>
+    <waitEvents>
+      <name>Approved</name>
+      <label>Approved</label>
+      <connector><targetReference>Save_Approval</targetReference></connector>
+    </waitEvents>
+    <waitEvents>
+      <name>Expired</name>
+      <label>Expired</label>
+      <connector><targetReference>Finish</targetReference></connector>
+    </waitEvents>
+    <defaultConnector><targetReference>Finish</targetReference></defaultConnector>
+    <defaultConnectorLabel>No approval needed</defaultConnectorLabel>
+    <faultConnector><targetReference>Log_Error</targetReference></faultConnector>
+  </waits>
+  <assignments>
+    <name>Save_Approval</name>
+    <label>Save Approval</label>
+    <connector><targetReference>Finish</targetReference></connector>
+  </assignments>
+  <assignments>
+    <name>Finish</name>
+    <label>Finish</label>
+  </assignments>
+  <actionCalls>
+    <name>Log_Error</name>
+    <label>Log Error</label>
+    <actionType>apex</actionType>
+    <actionName>LogError</actionName>
+  </actionCalls>
+  <assignments>
+    <name>Unused</name>
+    <label>Unused</label>
+  </assignments>
+</Flow>

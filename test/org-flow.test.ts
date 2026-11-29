@@ -8,6 +8,7 @@ import {
   retrieveSingleFlowVersion,
   retrieveFlowVersions,
   runSfJson,
+  versionQuery,
   type FlowVersion,
   type SfRunner,
 } from "../src/io/read-flow-from-org.ts";
@@ -33,6 +34,66 @@ const versions = [
     LastModifiedBy: { Name: "Grace Hopper" },
   },
 ];
+
+test("builds the original picker query and filters only valid developer names", () => {
+  const pickerQuery =
+    "SELECT Definition.DeveloperName, VersionNumber, Status, MasterLabel, LastModifiedDate, LastModifiedBy.Name FROM Flow ORDER BY Definition.DeveloperName, VersionNumber";
+  assert.equal(versionQuery(), pickerQuery);
+  assert.equal(versionQuery("x' OR Id != '"), pickerQuery);
+  assert.equal(versionQuery("1bad"), pickerQuery);
+  assert.equal(
+    versionQuery("Account_Flow"),
+    pickerQuery.replace("FROM Flow", "FROM Flow WHERE Definition.DeveloperName = 'Account_Flow'"),
+  );
+});
+
+test("the sf query filters on the server and checks the name case on the client", () => {
+  const nearMatch = { ...versions[0], Definition: { DeveloperName: "my_flow" } };
+  const otherFlow = { ...versions[0], Definition: { DeveloperName: "Other_Flow" } };
+  const full = listFlowVersions("dev", undefined, () =>
+    JSON.stringify({ records: [...versions, nearMatch, otherFlow] }),
+  );
+  const filtered = listFlowVersions("dev", "My_Flow", (args) => {
+    assert.match(args[args.indexOf("--query") + 1], /WHERE Definition.DeveloperName = 'My_Flow'/);
+    return JSON.stringify({ records: [...versions, nearMatch] });
+  });
+  assert.deepEqual(
+    filtered,
+    full.filter((version) => version.developerName === "My_Flow"),
+  );
+});
+
+test("positional sf runners bypass sfd for both org operations", () => {
+  const sfdCalls: string[][] = [];
+  const deps = {
+    cli: "sfd" as const,
+    sfd: (args: string[]) => {
+      sfdCalls.push(args);
+      return "";
+    },
+  };
+  assert.deepEqual(
+    listFlowVersions("dev", undefined, () => '{"records":[]}', deps),
+    [],
+  );
+  const retrieved = retrieveSingleFlowVersion(
+    "dev",
+    "My_Flow",
+    2,
+    {},
+    () =>
+      JSON.stringify({
+        files: [{ filePath: "force-app/My_Flow.flow-meta.xml" }],
+      }),
+    deps,
+  );
+  try {
+    assert.equal(basename(retrieved.versions[0].path), "My_Flow.flow-meta.xml");
+    assert.deepEqual(sfdCalls, []);
+  } finally {
+    retrieved.cleanup();
+  }
+});
 
 test("lists typed Flow versions from a Tooling API JSON response", () => {
   const calls: string[][] = [];

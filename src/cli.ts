@@ -5,8 +5,10 @@ import { FlowParser } from "./parser/flow_parser.ts";
 import { buildModel } from "./model/build-model.ts";
 import type { GraphModel } from "./model/graph-model.ts";
 import { extractFlowHeader } from "./model/flow-header.ts";
-import { buildSnapshotDiff, diffModel, type SnapshotMeta } from "./diff/diff-model.ts";
+import { buildSnapshotDiff, diffModel, type FlowDiff, type SnapshotMeta } from "./diff/diff-model.ts";
 import { layoutDiff } from "./render/layout.ts";
+import { buildCompact, renderCompactJson, renderCompactMarkdown, type CompactSource } from "./render/compact.ts";
+import { parseOutlineFlow, withOutlineConnectors } from "./render/outline.ts";
 import { renderHtml } from "./render/render-html.ts";
 import { discoverGitMetadataFiles, discoverGitMetadataFilesAtRef } from "./io/discover-git-metadata.ts";
 import { readMetadataFromFile, readMetadataFromGit } from "./io/read-metadata.ts";
@@ -15,6 +17,7 @@ import {
   retrieveSingleFlowVersion,
   retrieveFlowVersions,
   type FlowVersion,
+  type SfRunner,
 } from "./io/read-flow-from-org.ts";
 import { pickFlowAndVersions } from "./cli-prompt.ts";
 import { ERROR_MESSAGES } from "./parser/flow_parser.ts";
@@ -31,6 +34,7 @@ export interface CliOptions {
   path?: string;
   out?: string;
   json?: boolean;
+  format?: "md" | "json";
   help?: boolean;
   version?: boolean;
   org?: string;
@@ -49,17 +53,25 @@ type ParsedCliOptions = CliOptions & {
   "changed-only"?: boolean;
 };
 
+interface RunOutput {
+  diffs: FlowDiff[];
+  sources: Map<FlowDiff, CompactSource>;
+  snapshots?: Map<FlowDiff, GraphModel>;
+}
+
 const CLI_USAGE = `Usage:
-  flow-delta --old <old.flow-meta.xml> --new <new.flow-meta.xml> [--out dir] [--json]
-  flow-delta --from <ref> --to <ref> --repo <path> --path <glob> [--changed-only] [--out dir] [--json]
-  flow-delta --org <alias> [--flow <Name>] [--from-version <n> --to-version <n>] [--interactive] [--keep] [--out dir] [--json]
-  flow-delta --as-built --file <flow.flow-meta.xml> [--out dir] [--json]
-  flow-delta --as-built --org <alias> --flow <Name> [--flow-version <n>] [--out dir] [--json]
-  flow-delta --as-built --repo <path> --at <ref> --path <glob> [--out dir] [--json]
+  flow-delta --old <old.flow-meta.xml> --new <new.flow-meta.xml> [--out dir] [--json] [--format md|json]
+  flow-delta --from <ref> --to <ref> --repo <path> --path <glob> [--changed-only] [--out dir] [--json] [--format md|json]
+  flow-delta --org <alias> [--flow <Name>] [--from-version <n> --to-version <n>] [--interactive] [--keep] [--out dir] [--json] [--format md|json]
+  flow-delta --as-built --file <flow.flow-meta.xml> [--out dir] [--json] [--format md|json]
+  flow-delta --as-built --org <alias> --flow <Name> [--flow-version <n>] [--out dir] [--json] [--format md|json]
+  flow-delta --as-built --repo <path> --at <ref> --path <glob> [--out dir] [--json] [--format md|json]
   flow-delta --version
+
+Explain a Flow with --as-built and --format md.
 `;
 
-export async function main(argv = process.argv.slice(2)): Promise<void> {
+export async function main(argv = process.argv.slice(2), sfRunner?: SfRunner): Promise<void> {
   if (argv.includes("--version")) {
     console.log(versionLine("flow-delta"));
     return;
@@ -77,6 +89,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
         path: { type: "string" },
         out: { type: "string" },
         json: { type: "boolean" },
+        format: { type: "string" },
         "changed-only": { type: "boolean" },
         org: { type: "string" },
         flow: { type: "string" },
@@ -103,33 +116,42 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     throw error;
   }
 
-  const options = parsed.values as ParsedCliOptions;
-  if (options.help) {
+  if (parsed.values.help) {
     console.log(CLI_USAGE.trimEnd());
     return;
   }
 
-  const outDir = resolve(options.out ?? "./flow-delta-out");
-  mkdirSync(outDir, { recursive: true });
+  const { format, interactive } = parsed.values;
+  if (format !== undefined && format !== "md" && format !== "json") {
+    console.error("--format must be md or json.\nRun flow-delta --help for usage.");
+    process.exitCode = 1;
+    return;
+  }
+  if (format && interactive) {
+    console.error("--format cannot be combined with --interactive");
+    process.exitCode = 1;
+    return;
+  }
+
+  const options = parsed.values as ParsedCliOptions;
+  const writeJson = Boolean(options.json);
+  const writeFiles = !format || options.out !== undefined || writeJson;
+  const outDir = writeFiles ? resolve(options.out ?? "./flow-delta-out") : undefined;
+  if (outDir) mkdirSync(outDir, { recursive: true });
+  const output: RunOutput | undefined = format
+    ? { diffs: [], sources: new Map(), snapshots: format === "md" && options["as-built"] ? new Map() : undefined }
+    : undefined;
 
   try {
     if (options["as-built"]) {
       validateAsBuiltOptions(options);
-      await runAsBuiltMode(options, outDir, Boolean(options.json));
-      reportOutputLocation(outDir);
-      return;
-    }
-
-    if (options.old || options.new) {
+      await runAsBuiltMode(options, outDir, writeJson, snapshotDependencies(sfRunner), output);
+    } else if (options.old || options.new) {
       if (!options.old || !options.new) {
         throw new Error("File mode requires both --old and --new");
       }
-      await runFileMode(options.old, options.new, outDir, Boolean(options.json));
-      reportOutputLocation(outDir);
-      return;
-    }
-
-    if (options.from || options.to || options.repo || options.path) {
+      await runFileMode(options.old, options.new, outDir, writeJson, output);
+    } else if (options.from || options.to || options.repo || options.path) {
       if (!options.from || !options.to || !options.repo || !options.path) {
         throw new Error("Git mode requires --from, --to, --repo, and --path");
       }
@@ -139,14 +161,11 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
         options.to,
         options.path,
         outDir,
-        Boolean(options.json),
+        writeJson,
         Boolean(options["changed-only"]),
+        output,
       );
-      reportOutputLocation(outDir);
-      return;
-    }
-
-    if (
+    } else if (
       options.org ||
       options.flow ||
       options["from-version"] ||
@@ -157,20 +176,33 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       if (!options.org) {
         throw new Error("Org mode requires --org");
       }
-      await runOrgMode(options, outDir, Boolean(options.json));
-      reportOutputLocation(outDir);
-      return;
+      await runOrgMode(options, outDir, writeJson, orgDependencies(sfRunner), output);
+    } else {
+      throw new Error("Specify either file, git, or org mode options");
     }
 
-    throw new Error("Specify either file, git, or org mode options");
+    if (outDir) {
+      const report = output ? console.error : console.log;
+      report(`Artifacts written to ${outDir}`);
+    }
+    if (output) {
+      const document = buildCompact(output.diffs, output.sources, readToolVersion());
+      const report =
+        format === "json"
+          ? renderCompactJson(document)
+          : renderCompactMarkdown(
+              document,
+              output.diffs.map((diff) => {
+                const model = output.snapshots?.get(diff);
+                return model && diff.snapshotMeta ? { model, meta: diff.snapshotMeta } : undefined;
+              }),
+            );
+      console.log(report.slice(0, -1));
+    }
   } catch (error) {
     console.error((error as Error).message);
     process.exitCode = 1;
   }
-}
-
-function reportOutputLocation(outDir: string): void {
-  console.log(`Artifacts written to ${outDir}`);
 }
 
 function parseVersionOption(value: string | undefined, flag: string): number | undefined {
@@ -221,31 +253,47 @@ export interface SnapshotModeDependencies {
 
 type SnapshotFileMode = (
   filePath: string,
-  outDir: string,
+  outDir: string | undefined,
   writeJson: boolean,
   source: string,
   versionNumber?: number,
+  output?: RunOutput,
+  compactSource?: CompactSource,
 ) => Promise<void>;
 
-const defaultSnapshotModeDependencies: SnapshotModeDependencies = {
-  listFlowVersions,
-  retrieveSingleFlowVersion,
-  runSnapshotFileMode,
-};
+function snapshotDependencies(runner?: SfRunner): SnapshotModeDependencies {
+  return {
+    listFlowVersions: (org, flow) => listFlowVersions(org, flow, runner),
+    retrieveSingleFlowVersion: (org, flow, version) => retrieveSingleFlowVersion(org, flow, version, {}, runner),
+    runSnapshotFileMode,
+  };
+}
 
 export async function runAsBuiltMode(
   options: ParsedCliOptions,
-  outDir: string,
+  outDir: string | undefined,
   writeJson: boolean,
-  dependencies: SnapshotModeDependencies = defaultSnapshotModeDependencies,
+  dependencies: SnapshotModeDependencies = snapshotDependencies(),
+  output?: RunOutput,
 ): Promise<void> {
   if (options.file) {
-    await dependencies.runSnapshotFileMode(options.file, outDir, writeJson, `File ${resolve(options.file)}`);
+    await dependencies.runSnapshotFileMode(
+      options.file,
+      outDir,
+      writeJson,
+      `File ${resolve(options.file)}`,
+      undefined,
+      output,
+      {
+        kind: "file",
+        new: options.file,
+      },
+    );
     return;
   }
 
   if (options.repo && options.at && options.path) {
-    await runAsBuiltGitMode(options.repo, options.at, options.path, outDir, writeJson);
+    await runAsBuiltGitMode(options.repo, options.at, options.path, outDir, writeJson, output);
     return;
   }
 
@@ -280,6 +328,8 @@ export async function runAsBuiltMode(
       writeJson,
       `Salesforce org ${options.org}`,
       selected.versionNumber,
+      output,
+      { kind: "org", org: options.org, toVersion: selected.versionNumber },
     );
   } finally {
     retrieved.cleanup();
@@ -297,8 +347,9 @@ async function runAsBuiltGitMode(
   repo: string,
   ref: string,
   pattern: string,
-  outDir: string,
+  outDir: string | undefined,
   writeJson: boolean,
+  output?: RunOutput,
 ): Promise<void> {
   const files = discoverGitMetadataFilesAtRef(repo, ref, pattern);
   if (files.length === 0) {
@@ -309,7 +360,11 @@ async function runAsBuiltGitMode(
     try {
       const xml = readMetadataFromGit(repo, ref, filePath);
       if (!xml) continue;
-      await writeSnapshotXml(xml, outDir, writeJson, `Git ${ref}: ${filePath}`);
+      await writeSnapshotXml(xml, outDir, writeJson, `Git ${ref}: ${filePath}`, undefined, output, {
+        kind: "git",
+        to: ref,
+        path: filePath,
+      });
     } catch (error) {
       hadFailure = true;
       console.error(`${filePath}: ${(error as Error).message}`);
@@ -325,19 +380,28 @@ export interface OrgModeDependencies {
   runFileMode: typeof runFileMode;
 }
 
-const defaultOrgModeDependencies: OrgModeDependencies = {
-  listFlowVersions,
-  retrieveFlowVersions,
-  pickFlowAndVersions,
-  runFileMode,
-};
+function orgDependencies(runner?: SfRunner): OrgModeDependencies {
+  return {
+    listFlowVersions: (org, flow) => listFlowVersions(org, flow, runner),
+    retrieveFlowVersions: (org, flow, versions, options) => retrieveFlowVersions(org, flow, versions, options, runner),
+    pickFlowAndVersions,
+    runFileMode,
+  };
+}
 
 export async function runOrgMode(
   options: ParsedCliOptions,
-  outDir: string,
+  outDir: string | undefined,
   writeJson: boolean,
-  dependencies: OrgModeDependencies = defaultOrgModeDependencies,
+  dependencies: OrgModeDependencies = orgDependencies(),
+  output?: RunOutput,
 ): Promise<void> {
+  if (
+    options.format &&
+    (!options.flow || options["from-version"] === undefined || options["to-version"] === undefined)
+  ) {
+    throw new Error("Org mode with --format requires --flow, --from-version, and --to-version.");
+  }
   console.error(
     `Org mode: querying Flow versions from Salesforce org ${options.org}${options.flow ? ` for ${options.flow}` : ""}...`,
   );
@@ -401,7 +465,12 @@ export async function runOrgMode(
       throw new Error("The `sf` retrieve response did not include both requested Flow versions.");
     }
     try {
-      await dependencies.runFileMode(oldPath, newPath, outDir, writeJson);
+      await dependencies.runFileMode(oldPath, newPath, outDir, writeJson, output, {
+        kind: "org",
+        org: options.org!,
+        fromVersion: selection.fromVersion,
+        toVersion: selection.toVersion,
+      });
     } catch (error) {
       if ((error as Error).message === ERROR_MESSAGES.flowStartNotDefined) {
         throw new Error(
@@ -412,39 +481,61 @@ export async function runOrgMode(
     }
   } finally {
     if (options.keep) {
-      console.log(`Retrieved Flow versions kept in ${retrieved.workDir}`);
+      const report = output ? console.error : console.log;
+      report(`Retrieved Flow versions kept in ${retrieved.workDir}`);
     } else {
       retrieved.cleanup();
     }
   }
 }
 
-async function runFileMode(oldPath: string, newPath: string, outDir: string, writeJson: boolean): Promise<void> {
+async function runFileMode(
+  oldPath: string,
+  newPath: string,
+  outDir: string | undefined,
+  writeJson: boolean,
+  output?: RunOutput,
+  source?: CompactSource,
+): Promise<void> {
   const oldXml = readMetadataFromFile(oldPath);
   const newXml = readMetadataFromFile(newPath);
   const oldModel = await buildModelWithHeader(oldXml);
   const newModel = await buildModelWithHeader(newXml);
-  await writeArtifacts(oldModel, newModel, outDir, writeJson);
+  await writeFlowArtifact(diffModel(oldModel, newModel), outDir, writeJson, output, source);
 }
 
 async function runSnapshotFileMode(
   filePath: string,
-  outDir: string,
+  outDir: string | undefined,
   writeJson: boolean,
   source: string,
   versionNumber?: number,
+  output?: RunOutput,
+  compactSource?: CompactSource,
 ): Promise<void> {
-  await writeSnapshotXml(readMetadataFromFile(filePath), outDir, writeJson, source, versionNumber);
+  await writeSnapshotXml(
+    readMetadataFromFile(filePath),
+    outDir,
+    writeJson,
+    source,
+    versionNumber,
+    output,
+    compactSource,
+  );
 }
 
 async function writeSnapshotXml(
   xml: string,
-  outDir: string,
+  outDir: string | undefined,
   writeJson: boolean,
   source: string,
   versionNumber?: number,
+  output?: RunOutput,
+  compactSource?: CompactSource,
 ): Promise<void> {
-  const model = await buildModelWithHeader(xml);
+  const parsed = await (output?.snapshots ? parseOutlineFlow(xml) : parseXml(xml));
+  const model = buildModel(parsed);
+  model.header = await extractFlowHeader(xml);
   const snapshotMeta: SnapshotMeta = {
     flowName: model.flowName,
     label: model.label,
@@ -457,7 +548,9 @@ async function writeSnapshotXml(
     generatedAt: new Date().toISOString(),
     toolVersion: readToolVersion(),
   };
-  await writeFlowArtifact(buildSnapshotDiff(model, snapshotMeta), outDir, writeJson);
+  const diff = buildSnapshotDiff(model, snapshotMeta);
+  output?.snapshots?.set(diff, withOutlineConnectors(model, parsed));
+  await writeFlowArtifact(diff, outDir, writeJson, output, compactSource);
 }
 
 async function runGitMode(
@@ -465,9 +558,10 @@ async function runGitMode(
   from: string,
   to: string,
   pattern: string,
-  outDir: string,
+  outDir: string | undefined,
   writeJson: boolean,
   changedOnly: boolean,
+  output?: RunOutput,
 ): Promise<void> {
   const files = discoverGitMetadataFiles({
     repo,
@@ -484,7 +578,12 @@ async function runGitMode(
       const newXml = readMetadataFromGit(repo, to, filePath);
       const oldModel = oldXml ? await buildModelWithHeader(oldXml) : buildEmptyModel();
       const newModel = newXml ? await buildModelWithHeader(newXml) : buildEmptyModel();
-      await writeArtifacts(oldModel, newModel, outDir, writeJson, filePath);
+      await writeFlowArtifact(diffModel(oldModel, newModel), outDir, writeJson, output, {
+        kind: "git",
+        from,
+        to,
+        path: filePath,
+      });
     } catch (error) {
       hadFailure = true;
       console.error(`${filePath}: ${(error as Error).message}`);
@@ -516,30 +615,29 @@ function buildEmptyModel() {
   } satisfies GraphModel;
 }
 
-async function writeArtifacts(
-  oldModel: GraphModel,
-  newModel: GraphModel,
-  outDir: string,
-  writeJson: boolean,
-  sourcePath?: string,
-): Promise<void> {
-  await writeFlowArtifact(diffModel(oldModel, newModel), outDir, writeJson, sourcePath);
-}
-
 async function writeFlowArtifact(
-  diff: ReturnType<typeof diffModel>,
-  outDir: string,
+  diff: FlowDiff,
+  outDir: string | undefined,
   writeJson: boolean,
-  sourcePath?: string,
+  output?: RunOutput,
+  source?: CompactSource,
 ): Promise<void> {
-  const layout = await layoutDiff(diff);
-  const html = renderHtml(layout);
-  const fileStem = safeFileName(diff.flowName || sourcePath || "flow");
-  writeFileSync(join(outDir, `${fileStem}.html`), html, "utf8");
-  if (writeJson) {
-    writeFileSync(join(outDir, `${fileStem}.diff.json`), JSON.stringify(diff, null, 2), "utf8");
+  if (output) {
+    output.diffs.push(diff);
+    if (source) output.sources.set(diff, source);
   }
-  console.log(formatArtifactSummary(diff));
+  if (outDir) {
+    const layout = await layoutDiff(diff);
+    const html = renderHtml(layout);
+    const sourcePath = diff.mode !== "snapshot" && source?.kind === "git" ? source.path : undefined;
+    const fileStem = safeFileName(diff.flowName || sourcePath || "flow");
+    writeFileSync(join(outDir, `${fileStem}.html`), html, "utf8");
+    if (writeJson) {
+      writeFileSync(join(outDir, `${fileStem}.diff.json`), JSON.stringify(diff, null, 2), "utf8");
+    }
+  }
+  const report = output ? console.error : console.log;
+  report(formatArtifactSummary(diff));
 }
 
 function formatArtifactSummary(diff: ReturnType<typeof diffModel>): string {

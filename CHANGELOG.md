@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0/).
 
+## [Unreleased]
+
+## [0.11.0] - 2026-11-29
+
+### Added
+
+- Added `--format md|json` to print compact Flow diffs and as-built snapshots to stdout
+- Added Markdown outline output for explaining as-built Flows
+- Added an agent guide, a generated `llms.txt` index for the docs site, and a quick reference in the packaged README
+
+### Changed
+
+- Org mode uses `sfd` when available and falls back to `sf` automatically
+- The docs site `llms.txt` now comes from the shared docs theme (0.5.0) instead of a project script. Its content is unchanged
+
+### Fixed
+
+- Fixed the GitHub Actions example's version pin, which now targets `^0.10`
+
 ## [0.10.0] - 2026-11-21
 
 ### Added

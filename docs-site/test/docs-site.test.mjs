@@ -6,11 +6,36 @@ import { fileURLToPath } from "node:url";
 
 import { remarkRelativeMdLinks } from "@syntax-syllogism/docs-theme";
 
+import { sidebar } from "../sidebar.mjs";
+
 const docsSiteRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const repositoryRoot = dirname(docsSiteRoot);
 const docsRoot = join(repositoryRoot, "docs");
 const distRoot = join(docsSiteRoot, "dist");
 const base = "/flow-delta/docs";
+
+test("builds llms.txt in sidebar order with one link to each published page", () => {
+  const index = readFileSync(join(distRoot, "llms.txt"), "utf8");
+  const urls = [...index.matchAll(/\]\((https?:\/\/[^)]+)\)/g)].map((match) => match[1]);
+  const slugs = sidebar.flatMap(({ items }) => items);
+  const expectedUrls = slugs.map((slug) => `https://syntax-syllogism.com${base}/${slug === "index" ? "" : `${slug}/`}`);
+
+  assert.match(index, /^# FlowDelta\n\n> Visual and structured diffs of Salesforce Flow metadata/);
+  assert.match(index, /Agents can start with "Using FlowDelta from an agent"/);
+  assert.deepEqual(
+    index.match(/^## .+$/gm),
+    sidebar.map(({ label }) => `## ${label}`),
+  );
+  assert.equal(new Set(urls).size, urls.length);
+  assert.deepEqual(urls, expectedUrls);
+  assert.ok(slugs.includes("agents"));
+  // The theme only warns about a page without a description; keep it an error here.
+  for (const line of index.match(/^- \[.+$/gm)) assert.match(line, /\]\([^)]+\): \S/, line);
+  for (const slug of slugs) {
+    const path = slug === "index" ? "index.html" : join(slug, "index.html");
+    assert.match(readFileSync(join(distRoot, path), "utf8"), /<html\b/);
+  }
+});
 
 function filesWithExtension(directory, extension) {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {

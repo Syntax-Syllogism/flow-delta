@@ -1,0 +1,173 @@
+{
+  "flowName": "modify_decision",
+  "summary": {
+    "addedNodes": 0,
+    "removedNodes": 0,
+    "modifiedNodes": 1,
+    "unchangedNodes": 6,
+    "addedEdges": 0,
+    "removedEdges": 0,
+    "changedFlowAttributes": 0
+  },
+  "nodes": [
+    {
+      "id": "END",
+      "type": "end",
+      "label": "End",
+      "status": "unchanged",
+      "summary": "End"
+    },
+    {
+      "id": "Error_on_Get_Children",
+      "type": "customError",
+      "label": "Error on Get Children",
+      "status": "unchanged",
+      "summary": "No message set"
+    },
+    {
+      "id": "FLOW_START",
+      "type": "start",
+      "label": "FLOW_START",
+      "status": "unchanged",
+      "summary": "Account · Before save · Create/Update"
+    },
+    {
+      "id": "Get_Children",
+      "type": "recordLookup",
+      "label": "Get Children",
+      "status": "unchanged",
+      "summary": "Contact · all records · 1 filter"
+    },
+    {
+      "id": "Includes_Jawn",
+      "type": "decision",
+      "label": "Includes Jawn",
+      "status": "modified",
+      "changes": [
+        {
+          "path": "rules[0].conditions[1]",
+          "before": {
+            "leftValueReference": "$Record.CreatedById",
+            "operator": "IsNull",
+            "rightValue": {
+              "booleanValue": "false"
+            }
+          }
+        }
+      ],
+      "before": {
+        "defaultConnectorLabel": "No",
+        "rules": [
+          {
+            "name": "Yes",
+            "conditionLogic": "and",
+            "conditions": [
+              {
+                "leftValueReference": "$Record.Name",
+                "operator": "Contains",
+                "rightValue": {
+                  "stringValue": "\"Jawn\""
+                }
+              },
+              {
+                "leftValueReference": "$Record.CreatedById",
+                "operator": "IsNull",
+                "rightValue": {
+                  "booleanValue": "false"
+                }
+              }
+            ],
+            "label": "Yes"
+          }
+        ]
+      },
+      "after": {
+        "defaultConnectorLabel": "No",
+        "rules": [
+          {
+            "name": "Yes",
+            "conditionLogic": "and",
+            "conditions": [
+              {
+                "leftValueReference": "$Record.Name",
+                "operator": "Contains",
+                "rightValue": {
+                  "stringValue": "\"Jawn\""
+                }
+              }
+            ],
+            "label": "Yes"
+          }
+        ]
+      },
+      "summary": "−1 condition"
+    },
+    {
+      "id": "Jawn_that_Jawn",
+      "type": "assignment",
+      "label": "Jawn that Jawn",
+      "status": "unchanged",
+      "summary": "2 assignments"
+    },
+    {
+      "id": "Jawnify",
+      "type": "recordUpdate",
+      "label": "Jawnify",
+      "status": "unchanged",
+      "summary": "{!$Record} · 1 field"
+    }
+  ],
+  "edges": [
+    {
+      "id": "Error_on_Get_Children->END#normal#",
+      "source": "Error_on_Get_Children",
+      "target": "END",
+      "kind": "normal",
+      "status": "unchanged"
+    },
+    {
+      "id": "FLOW_START->Get_Children#normal#",
+      "source": "FLOW_START",
+      "target": "Get_Children",
+      "kind": "normal",
+      "status": "unchanged"
+    },
+    {
+      "id": "Get_Children->Error_on_Get_Children#fault#Fault",
+      "source": "Get_Children",
+      "target": "Error_on_Get_Children",
+      "label": "Fault",
+      "kind": "fault",
+      "status": "unchanged"
+    },
+    {
+      "id": "Get_Children->Jawnify#normal#",
+      "source": "Get_Children",
+      "target": "Jawnify",
+      "kind": "normal",
+      "status": "unchanged"
+    },
+    {
+      "id": "Includes_Jawn->Jawn_that_Jawn#normal#No",
+      "source": "Includes_Jawn",
+      "target": "Jawn_that_Jawn",
+      "label": "No",
+      "kind": "normal",
+      "status": "unchanged"
+    },
+    {
+      "id": "Jawn_that_Jawn->END#normal#",
+      "source": "Jawn_that_Jawn",
+      "target": "END",
+      "kind": "normal",
+      "status": "unchanged"
+    },
+    {
+      "id": "Jawnify->Includes_Jawn#normal#",
+      "source": "Jawnify",
+      "target": "Includes_Jawn",
+      "kind": "normal",
+      "status": "unchanged"
+    }
+  ]
+}

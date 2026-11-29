@@ -26,14 +26,18 @@ The exit code is the gate. It runs before build and tests in `prepublishOnly`, a
 
 - `test/parser.test.ts`: the vendored parser's own suite, ported to `node:test`. It shows the Apache-2.0 parser behaves the same under Node. See [vendoring.md](vendoring.md).
 - `test/org-flow.test.ts`: offline org-mode coverage. Tooling version parsing, exact retrieve-path resolution, token-leak protection, picker formatting and defaults, dispatch, error mapping, and non-TTY behavior.
+- `test/org-sfd.test.ts`: offline coverage of the `sfd` path and the `sf`/`sfd` choice. `FLOW_DELTA_SF_CLI` parsing, sfd query and retrieve parity with `sf`, auto fallback and forced-`sfd` errors, `sf`-only mode, debug fallback reasons, and discarding partial sfd retrieves before the `sf` retry.
 - `test/semantic-diff.test.ts`: the core of FlowDelta. Canonicalization, flow-header extraction, `deepDiff` paths, node/edge/header classification, edge-id rules, the HTML render, the CLI in file, git, org, and as-built snapshot modes, and the real before/after fixture assertions.
 - `test/metadata-io.test.ts`: the shared metadata and Git IO contract. Literal and supported glob matching, separator normalization, union and changed-only discovery, deterministic paths, and Git error handling.
 - `test/report-core.test.ts`: the reporting core shared by both products and both CI platforms (`buildComment`, the vocabulary-driven builder, `isZeroSummary`, `findStickyNote`). Also the package, bin, and build smoke checks for all six published binaries.
 - `test/gitlab-report.test.ts`: GitLab reporting. The artifact-URL scheme and the sticky-note `upsertComment` behavior (list, then PUT or POST).
 - `test/github-report.test.ts`: GitHub reporting. The artifact-URL scheme, the issue-comments `upsertComment` behavior (list, then PATCH or POST, no `/user` call), and `main()` orchestration (PR-number resolution from `GITHUB_EVENT_PATH` or `--pr`, no-op paths, attribute-only diffs). See [ci.md](ci.md) for the reporting flows themselves.
+- `test/compact-format.test.ts`: the `--format md|json` output for comparisons and as-built snapshots, including the stdout-only contract, the `flow-delta/compact@1` schema, and the as-built `--file`, `--org`, and `--repo` forms through `main()`.
+- `test/outline.test.ts`: the as-built execution outline (`--as-built --format md`). It compares goldens in `test/goldens/outline/` and checks decisions, loops, fault paths, cycles, missing starts, and unreachable elements.
 - `test/cli-flags.test.ts`: the `--version` and unknown-option behavior of all six published binaries. Each prints `<bin> <package version>` and creates no output directory, and unknown options don't throw. See [cli.md](cli.md#help-and-version).
 - `test/smoke-common.test.ts`: the shared smoke-harness helpers used by both the GitLab and GitHub smoke scripts (for example `renameFlowMetadata` and `stageAndCommit`).
 - `test/smoke-github.test.ts`: the GitHub smoke entrypoint and generated workflow, including both Flow and FlexiPage diff and report pipelines.
+- `docs-site/test/docs-site.test.mjs`: the documentation site's own suite, run by `npm test` in `docs-site/` (and by its `npm run build`). It covers `llms.txt`, README as the site index, rewritten links, and pinned source URLs. See [docs-site.md](docs-site.md).
 
 ## Rendered-artifact DOM harness
 
@@ -116,7 +120,13 @@ Take the expected counts from the validated CLI output (the `--json` summary). D
 
 ## Manual and visual smoke
 
-The automated org-mode suite is offline and never contacts Salesforce. A live org smoke is manual. With `sf` authenticated, list a multi-version Flow, retrieve two versions, and check the generated artifact in the reported output directory. This is intentionally not part of `npm test`.
+The automated org-mode suites are offline. For a live smoke, use an authenticated scratch org with a Flow that has at least two versions. Time the same command with `FLOW_DELTA_SF_CLI` set to `sf`, `sfd`, and `auto`. Warm the daemon before the `sfd` and `auto` runs and compare stdout and stderr byte for byte.
+
+```bash
+flow-delta --org <alias> --flow <Name> --from-version <n> --to-version <n> --format json
+```
+
+Use a separate `SFD_RUNTIME_DIR` for the smoke so `sfd stop` only stops the test daemon. Run `auto` again after stopping it to check cold startup. Because `sfd` can restart itself, also point `SFD_RUNTIME_DIR` at a regular file to make startup fail. Verify that `auto` still matches the `sf` output. With `FLOW_DELTA_DEBUG=1`, stderr should report one fallback for the query and one for retrieval. Record parity, timings, and fallback results in the PR. To check artifact generation, run with `--out` and open the artifacts in the reported directory.
 
 `npm run render:fixtures -- flow` writes Flow artifacts to `flow-delta-out/fixtures/`. `npm run render:fixtures -- flexipage` writes FlexiPage artifacts to `flexipage-delta-out/fixtures/`. With no argument, it renders both. Open the artifacts and check:
 
