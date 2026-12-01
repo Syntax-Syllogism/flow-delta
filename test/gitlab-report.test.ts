@@ -1,8 +1,10 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { artifactUrl, upsertComment } from "../src/ci/gitlab-report.ts";
+import { artifactUrl, main, upsertComment } from "../src/ci/gitlab-report.ts";
+import { main as flexiMain, upsertComment as upsertFlexiComment } from "../src/ci/flexipage-gitlab-report.ts";
 
 test("artifactUrl builds the GitLab artifact browse URL", () => {
   const url = artifactUrl(
@@ -20,96 +22,157 @@ test("artifactUrl builds the GitLab artifact browse URL", () => {
   );
 });
 
-test("upsertComment updates an existing sticky note when present", async () => {
-  const requests: Array<{ url: string; method: string; headers: Headers; body?: string }> = [];
-  const fetchImpl = async (input: string | URL, init: RequestInit = {}) => {
-    const headers = new Headers(init.headers);
-    requests.push({
-      url: String(input),
-      method: init.method ?? "GET",
-      headers,
-      body: typeof init.body === "string" ? init.body : undefined,
-    });
+for (const [product, upsert, run] of [
+  ["FlowDelta", upsertComment, main],
+  ["FlexiPageDelta", upsertFlexiComment, flexiMain],
+] as const) {
+  test(`${product} upsertComment updates an existing sticky note when present on page two`, async () => {
+    const requests: Array<{ url: string; method: string; headers: Headers; body?: string }> = [];
+    const fetchImpl = async (input: string | URL, init: RequestInit = {}) => {
+      const headers = new Headers(init.headers);
+      requests.push({
+        url: String(input),
+        method: init.method ?? "GET",
+        headers,
+        body: typeof init.body === "string" ? init.body : undefined,
+      });
 
-    if (String(input).endsWith("/user")) {
-      return jsonResponse({ id: 42 });
-    }
-    if (String(input).includes("/notes?")) {
-      return jsonResponse([{ id: 7, body: "<!-- FlowDelta:report -->\nold", author: { id: 42 } }]);
-    }
-    return jsonResponse({ id: 7 });
-  };
+      if (String(input).endsWith("/user")) {
+        return jsonResponse({ id: 42 });
+      }
+      if (String(input).endsWith("page=1")) {
+        return jsonResponse(Array.from({ length: 100 }, (_, id) => ({ id, body: "noise" })));
+      }
+      if (String(input).endsWith("page=2")) {
+        return jsonResponse([{ id: 7, body: `<!-- ${product}:report -->\nold`, author: { id: 42 } }]);
+      }
+      return jsonResponse({ id: 7 });
+    };
 
-  await upsertComment(
-    {
-      apiUrl: "https://gitlab.example.com/api/v4",
-      projectId: "1",
-      mergeRequestIid: "2",
-      projectUrl: "https://gitlab.example.com/group/project",
-      jobId: "3",
-      token: "secret",
-      marker: "<!-- FlowDelta:report -->",
-    },
-    "new body",
-    fetchImpl as typeof fetch,
-  );
-
-  assert.deepEqual(
-    requests.map((request) => ({
-      url: request.url,
-      method: request.method,
-      token: request.headers.get("PRIVATE-TOKEN"),
-    })),
-    [
-      { url: "https://gitlab.example.com/api/v4/user", method: "GET", token: "secret" },
+    await upsert(
       {
-        url: "https://gitlab.example.com/api/v4/projects/1/merge_requests/2/notes?per_page=100&page=1",
-        method: "GET",
+        apiUrl: "https://gitlab.example.com/api/v4",
+        projectId: "1",
+        mergeRequestIid: "2",
+        projectUrl: "https://gitlab.example.com/group/project",
+        jobId: "3",
         token: "secret",
       },
-      { url: "https://gitlab.example.com/api/v4/projects/1/merge_requests/2/notes/7", method: "PUT", token: "secret" },
-    ],
-  );
-  assert.equal(JSON.parse(requests[2].body ?? "{}").body, "new body");
-});
+      "new body",
+      fetchImpl as typeof fetch,
+    );
 
-test("upsertComment creates a sticky note when none exists", async () => {
-  const requests: Array<{ url: string; method: string }> = [];
-  const fetchImpl = async (input: string | URL, init: RequestInit = {}) => {
-    requests.push({
-      url: String(input),
-      method: init.method ?? "GET",
+    assert.deepEqual(
+      requests.map((request) => ({
+        url: request.url,
+        method: request.method,
+        token: request.headers.get("PRIVATE-TOKEN"),
+      })),
+      [
+        { url: "https://gitlab.example.com/api/v4/user", method: "GET", token: "secret" },
+        {
+          url: "https://gitlab.example.com/api/v4/projects/1/merge_requests/2/notes?per_page=100&page=1",
+          method: "GET",
+          token: "secret",
+        },
+        {
+          url: "https://gitlab.example.com/api/v4/projects/1/merge_requests/2/notes?per_page=100&page=2",
+          method: "GET",
+          token: "secret",
+        },
+        {
+          url: "https://gitlab.example.com/api/v4/projects/1/merge_requests/2/notes/7",
+          method: "PUT",
+          token: "secret",
+        },
+      ],
+    );
+    assert.equal(JSON.parse(requests[3].body ?? "{}").body, "new body");
+  });
+
+  test(`${product} upsertComment creates a sticky note when none exists`, async () => {
+    const requests: Array<{ url: string; method: string }> = [];
+    const fetchImpl = async (input: string | URL, init: RequestInit = {}) => {
+      requests.push({
+        url: String(input),
+        method: init.method ?? "GET",
+      });
+
+      if (String(input).endsWith("/user")) {
+        return jsonResponse({ id: 42 });
+      }
+      if (String(input).includes("/notes?")) {
+        return jsonResponse([{ id: 7, body: "noise", author: { id: 42 } }]);
+      }
+      return jsonResponse({ id: 8 });
+    };
+
+    await upsert(
+      {
+        apiUrl: "https://gitlab.example.com/api/v4",
+        projectId: "1",
+        mergeRequestIid: "2",
+        projectUrl: "https://gitlab.example.com/group/project",
+        jobId: "3",
+        token: "secret",
+      },
+      "new body",
+      fetchImpl as typeof fetch,
+    );
+
+    assert.deepEqual(requests, [
+      { url: "https://gitlab.example.com/api/v4/user", method: "GET" },
+      { url: "https://gitlab.example.com/api/v4/projects/1/merge_requests/2/notes?per_page=100&page=1", method: "GET" },
+      { url: "https://gitlab.example.com/api/v4/projects/1/merge_requests/2/notes", method: "POST" },
+    ]);
+  });
+
+  test(`${product} clears a reverted GitLab report and skips creation for an empty report`, async (t) => {
+    const inputDir = mkdtempSync(join(tmpdir(), "flow-delta-gitlab-out-"));
+    const originalFetch = globalThis.fetch;
+    t.after(() => {
+      globalThis.fetch = originalFetch;
+      rmSync(inputDir, { recursive: true, force: true });
     });
-
-    if (String(input).endsWith("/user")) {
-      return jsonResponse({ id: 42 });
+    for (const existing of [false, true]) {
+      const writes: { method: string; url: string; body: string }[] = [];
+      globalThis.fetch = async (input, init) => {
+        const url = String(input);
+        if (init?.method) {
+          writes.push({ method: init.method, url, body: JSON.parse(String(init.body)).body });
+          return jsonResponse({ id: 7 });
+        }
+        if (url.endsWith("/user")) return jsonResponse({ id: 42 });
+        return jsonResponse(existing ? [{ id: 7, body: `<!-- ${product}:report -->`, author: { id: 42 } }] : []);
+      };
+      await run([
+        "--in",
+        inputDir,
+        "--api-url",
+        "https://gitlab.example.com/api/v4",
+        "--project-id",
+        "1",
+        "--mr-iid",
+        "2",
+        "--project-url",
+        "https://gitlab.example.com/acme/project",
+        "--job-id",
+        "3",
+        "--token",
+        "secret",
+        "--commit-sha",
+        "123456789",
+      ]);
+      assert.equal(writes.length, existing ? 1 : 0);
+      if (existing) {
+        assert.equal(writes[0].method, "PUT");
+        assert.match(writes[0].url, /notes\/7$/);
+        assert.match(writes[0].body, /_No (Flow|FlexiPage) changes/);
+        assert.match(writes[0].body, /1234567/);
+      }
     }
-    if (String(input).includes("/notes?")) {
-      return jsonResponse([{ id: 7, body: "noise", author: { id: 42 } }]);
-    }
-    return jsonResponse({ id: 8 });
-  };
-
-  await upsertComment(
-    {
-      apiUrl: "https://gitlab.example.com/api/v4",
-      projectId: "1",
-      mergeRequestIid: "2",
-      projectUrl: "https://gitlab.example.com/group/project",
-      jobId: "3",
-      token: "secret",
-      marker: "<!-- FlowDelta:report -->",
-    },
-    "new body",
-    fetchImpl as typeof fetch,
-  );
-
-  assert.deepEqual(requests, [
-    { url: "https://gitlab.example.com/api/v4/user", method: "GET" },
-    { url: "https://gitlab.example.com/api/v4/projects/1/merge_requests/2/notes?per_page=100&page=1", method: "GET" },
-    { url: "https://gitlab.example.com/api/v4/projects/1/merge_requests/2/notes", method: "POST" },
-  ]);
-});
+  });
+}
 
 test("sample GitLab job preserves shell line continuations", () => {
   const config = readFileSync(join(process.cwd(), "examples", "gitlab-ci.yml"), "utf8").replace(/\r\n/g, "\n");

@@ -6,7 +6,7 @@ import { diffModel } from "../src/diff/diff-model.ts";
 import { readMetadataFromFile } from "../src/io/read-metadata.ts";
 import { parseFlexiPage } from "../src/flexipage/parse.ts";
 import { diffPage } from "../src/flexipage/diff-page.ts";
-import { safeFileName } from "../src/util/file-name.ts";
+import { artifactStem } from "../src/util/file-name.ts";
 import { isMainModule } from "../src/util/is-main-module.ts";
 import { buildComment, buildFlexiPageComment, type FlowResult, type FlexiPageResult } from "../src/ci/report-core.ts";
 
@@ -73,7 +73,7 @@ async function buildFlowResults(olds: string[], news: string[], artifactUrlBase:
       flowName: diff.flowName,
       summary: diff.summary,
       flowChanges: diff.flowChanges,
-      artifactUrl: `${artifactUrlBase}/${safeFileName(diff.flowName)}.html`,
+      artifactUrl: `${artifactUrlBase}/${artifactStem(news[index])}.html`,
     });
   }
   return results;
@@ -100,7 +100,7 @@ async function buildFlexiPageResults(
       pageName: diff.pageName,
       summary: diff.summary,
       pageChanges: diff.pageChanges,
-      artifactUrl: `${artifactUrlBase}/${safeFileName(diff.pageName)}.html`,
+      artifactUrl: `${artifactUrlBase}/${artifactStem(news[index])}.html`,
     });
   }
   return results;

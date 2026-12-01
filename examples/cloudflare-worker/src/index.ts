@@ -20,16 +20,17 @@ const worker = {
       return new Response("Not found", { status: 404 });
     }
 
-    if (env.ARTIFACT_HMAC_KEY) {
-      const exp = Number(url.searchParams.get("exp"));
-      const sig = url.searchParams.get("sig") ?? "";
-      if (!exp || Math.floor(Date.now() / 1000) > exp) {
-        return new Response("Link expired", { status: 403 });
-      }
-      const expected = await hmacHex(env.ARTIFACT_HMAC_KEY, `${key}:${exp}`);
-      if (!timingSafeEqual(expected, sig)) {
-        return new Response("Bad signature", { status: 403 });
-      }
+    if (!env.ARTIFACT_HMAC_KEY) {
+      return new Response("Artifact signing is unavailable", { status: 503 });
+    }
+    const exp = Number(url.searchParams.get("exp"));
+    const sig = url.searchParams.get("sig") ?? "";
+    if (!exp || Math.floor(Date.now() / 1000) > exp) {
+      return new Response("Link expired", { status: 403 });
+    }
+    const expected = await hmacHex(env.ARTIFACT_HMAC_KEY, `${key}:${exp}`);
+    if (!timingSafeEqual(expected, sig)) {
+      return new Response("Bad signature", { status: 403 });
     }
 
     const obj = await env.BUCKET.get(key);

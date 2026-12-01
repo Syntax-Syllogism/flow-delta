@@ -54,12 +54,12 @@ The org form uses the highest active version, or the highest version if none is 
 ## Output contracts
 
 - `--format json` prints one document with schema ID `flow-delta/compact@1`. In an as-built snapshot, walk `edges` to follow control flow. See [CLI output for scripts and agents](cli.md#output-for-scripts-and-agents---format).
-- `--json` writes a `<flowName>.diff.json` artifact in the [FlowDiff](data-model.md#flowdiff) format used by the CI reporters.
+- `--json` writes a `<stem>.diff.json` artifact in the [FlowDiff](data-model.md#flowdiff) format used by the CI reporters.
 - `--format md` prints a readable change report or execution outline. Use compact JSON for parsing.
 
 ## Streams and exit codes
 
-With `--format`, stdout carries only the report. Progress, summaries, and errors go to stderr. Exit code `0` means success, including a successful comparison with no changes. Exit code `1` means invalid usage or a runtime error. A Git run can report successful Flows on stdout and still exit `1` if another Flow failed.
+With `--format`, stdout carries only the report. Progress, summaries, and errors go to stderr. Exit code `0` means success, including a successful comparison with no changes. Exit code `1` means invalid usage or a runtime error. Mixed input-mode flags count as errors. A Git comparison warns on stderr if its pattern matches neither ref. A Git run can report successful Flows on stdout and still exit `1` if another Flow failed.
 
 ## Org access
 

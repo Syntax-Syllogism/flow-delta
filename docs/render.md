@@ -7,6 +7,8 @@ description: Interactive FlowDelta artifacts, layouts, and detail panels.
 
 The renderer turns a `FlowDiff` into one self-contained HTML artifact, with an embedded data payload for the browser. The page works fully offline. CSS, SVG, and client-side JS are all inline, and the browser fetches no external assets.
 
+The shared artifact shell and product browser code live in `src/render/browser/`. The build bundles the TypeScript and CSS with esbuild and inlines the browser assets into each HTML document. Flow graph path and view-box geometry is shared by the initial render and browser interactions.
+
 ## Element cards
 
 Each card shows an inline type glyph, the element label, and a one-line caption with its key fact, such as the queried object or the number of decision outcomes. Modified cards show a short summary of property changes. Long labels and captions end in an ellipsis. Hover over the card for the full label, type, and caption.
@@ -135,8 +137,10 @@ Changes that match no section schema are grouped by:
 
 - `src/render/layout.ts`: layout baking, element card sizing (`cardSize`), and bounds measurement.
 - `src/render/artifact-client-data.ts`: the browser data boundary. Semantic node and edge data, pre-rendered detail HTML, and geometry-only baked views.
-- `src/render/shell.ts`: the shared offline document shell, theme persistence, filter dispatch, panel chrome, and optional Outline/Wireframe switching.
-- `src/render/render-html.ts`: the Flow SVG canvas and element cards (`renderNode`, the `CARD_GLYPHS` and `CARD_TYPE_TOKENS` maps, and card CSS), client-side graph and filter behavior, the flow-level banner, and semantic node detail content.
+- `src/render/shell.ts`: the shared offline document shell and panel chrome, with optional Outline/Wireframe switching. Its client code lives in `src/render/browser/`: `shell-head.ts` (theme and view bootstrap), `shell.ts` (filter dispatch and panel toggle), and `settings.ts` (storage keys and theme resolution). `browser-assets.ts` loads the bundled assets through `browserAsset(name)`.
+- `src/render/browser/flow.ts`: the Flow client for node selection and the detail panel. It reads the `flow-artifact-data` JSON payload.
+- `src/render/render-html.ts`: the Flow SVG canvas and element cards (`renderNode`, the `CARD_GLYPHS` and `CARD_TYPE_TOKENS` maps, and card CSS), the payload embed, the flow-level banner, and semantic node detail content.
+- `src/render/artifact-geometry.ts`: SVG geometry shared by the render and the browser client (`edgePath`, `measureVisibleBounds`, `fitViewBoxRect`).
 - `src/render/section-schemas.ts`: type-specific property grouping schemas.
 - `src/model/node-summary.ts`: element display names and the summary helpers that populate `NodeDiff.summary`.
 - `src/render/node-caption.ts`: card display labels and captions, including a fallback for nodes without a stored summary.

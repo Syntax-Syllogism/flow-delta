@@ -1,0 +1,12 @@
+.component-change-groups {
+  display: grid;
+  gap: 14px;
+}
+.component-change-group {
+  margin: 0;
+}
+.component-change-group h3 {
+  margin: 0 0 7px;
+  font-size: 13px;
+  color: var(--text);
+}

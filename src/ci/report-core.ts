@@ -2,7 +2,6 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { FlowDiff } from "../diff/diff-model.ts";
 import type { PageDiff } from "../flexipage/diff-page.ts";
-import { safeFileName } from "../util/file-name.ts";
 
 export const DEFAULT_MARKER = "<!-- FlowDelta:report -->";
 export const FLEXIPAGE_MARKER = "<!-- FlexiPageDelta:report -->";
@@ -78,7 +77,7 @@ export function readResults(inputDir: string): Array<{
         flowName: diff.flowName,
         summary: diff.summary,
         flowChanges: diff.flowChanges,
-        stem: safeFileName(diff.flowName),
+        stem: file.slice(0, -".diff.json".length),
       };
     })
     .filter((value): value is NonNullable<typeof value> => value !== null);
@@ -122,6 +121,30 @@ export function isZeroSummary(summary: FlowDiff["summary"]): boolean {
     summary.changedFlowAttributes === 0
   );
 }
+
+export interface ReporterProduct<T extends { stem: string }> {
+  bin: string;
+  inputDir: string;
+  marker: string;
+  readResults: (inputDir: string) => T[];
+  buildComment: (results: (T & { artifactUrl: string })[], options: { marker?: string; commitSha?: string }) => string;
+}
+
+export const flowReporter = {
+  bin: "flow-delta",
+  inputDir: "./flow-delta-out",
+  marker: DEFAULT_MARKER,
+  readResults,
+  buildComment,
+} satisfies ReporterProduct<ReturnType<typeof readResults>[number]>;
+
+export const flexiPageReporter = {
+  bin: "flexipage-delta",
+  inputDir: "./flexipage-delta-out",
+  marker: FLEXIPAGE_MARKER,
+  readResults: readFlexiPageResults,
+  buildComment: buildFlexiPageComment,
+} satisfies ReporterProduct<FlexiPageResultWithStem>;
 
 export interface CommentVocabulary<T> {
   marker: string;
@@ -170,7 +193,7 @@ export function readFlexiPageResults(inputDir: string): FlexiPageResultWithStem[
         pageName: diff.pageName,
         summary: diff.summary,
         pageChanges: diff.pageChanges,
-        stem: safeFileName(diff.pageName),
+        stem: file.slice(0, -".diff.json".length),
       };
     })
     .filter((value): value is NonNullable<typeof value> => value !== null);

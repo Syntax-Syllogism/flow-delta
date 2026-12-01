@@ -14,7 +14,9 @@ import {
 } from "../src/io/read-flow-from-org.ts";
 import { pickFlowAndVersions } from "../src/cli-prompt.ts";
 import { ERROR_MESSAGES } from "../src/parser/flow_parser.ts";
-import { runAsBuiltMode, runOrgMode, type OrgModeDependencies, type SnapshotModeDependencies } from "../src/cli.ts";
+import { runOrgMode, type OrgModeDependencies } from "../src/cli/org-mode.ts";
+import { runAsBuiltMode, type SnapshotModeDependencies } from "../src/cli/snapshot-mode.ts";
+import { parseMode, type ParsedCliOptions, type RunMode } from "../src/cli/options.ts";
 
 const versions = [
   {
@@ -240,6 +242,13 @@ function flowVersion(versionNumber: number, developerName = "My_Flow"): FlowVers
   };
 }
 
+const runContext = { outDir: "C:/out", writeJson: false };
+
+async function runTestOrgMode(options: ParsedCliOptions, dependencies: OrgModeDependencies) {
+  const mode = parseMode(options) as Extract<RunMode, { kind: "org" }>;
+  return await runOrgMode(mode, runContext, dependencies);
+}
+
 function fakeOrgModeDependencies(
   availableVersions: FlowVersion[],
   pickedVersions?: { developerName: string; fromVersion: number; toVersion: number },
@@ -260,8 +269,9 @@ function fakeOrgModeDependencies(
       })),
       cleanup: () => undefined,
     }),
-    runFileMode: async (oldPath, newPath) => {
-      calls.files = [oldPath, newPath];
+    runFileMode: async ({ old, new: next }) => {
+      calls.files = [old, next];
+      return [];
     },
   };
 }
@@ -284,22 +294,18 @@ test("as-built org mode selects the highest active version without prompting", a
     },
     runSnapshotFileMode: async (file) => {
       calls.file = file;
+      return { stem: "My_Flow" } as Awaited<ReturnType<SnapshotModeDependencies["runSnapshotFileMode"]>>;
     },
   };
 
-  await runAsBuiltMode({ org: "dev", flow: "My_Flow" }, "C:/out", false, dependencies);
+  await runAsBuiltMode({ kind: "snapshot-org", org: "dev", flow: "My_Flow" }, runContext, dependencies);
   assert.equal(calls.version, 3);
   assert.equal(calls.file, "C:/temp/My_Flow.flow-meta.xml");
 });
 
 test("org mode dispatches pinned versions directly to file mode", async () => {
   const dependencies = fakeOrgModeDependencies([flowVersion(1), flowVersion(2)]);
-  await runOrgMode(
-    { org: "dev", flow: "My_Flow", "from-version": "1", "to-version": "2" },
-    "C:/out",
-    false,
-    dependencies,
-  );
+  await runTestOrgMode({ org: "dev", flow: "My_Flow", "from-version": "1", "to-version": "2" }, dependencies);
   assert.equal(dependencies.calls.picked, false);
   assert.deepEqual(dependencies.calls.files, ["C:/temp/My_Flow-1.flow-meta.xml", "C:/temp/My_Flow-2.flow-meta.xml"]);
 });
@@ -310,7 +316,7 @@ test("org mode without a flow uses the picker before file mode", async () => {
     fromVersion: 1,
     toVersion: 2,
   });
-  await runOrgMode({ org: "dev" }, "C:/out", false, dependencies);
+  await runTestOrgMode({ org: "dev" }, dependencies);
   assert.equal(dependencies.calls.picked, true);
   assert.ok(dependencies.calls.files);
 });
@@ -318,30 +324,24 @@ test("org mode without a flow uses the picker before file mode", async () => {
 test("org mode reports unknown and missing Flow versions clearly", async () => {
   await assert.rejects(
     () =>
-      runOrgMode(
+      runTestOrgMode(
         { org: "dev", flow: "Missing", "from-version": "1", "to-version": "2" },
-        "C:/out",
-        false,
         fakeOrgModeDependencies([]),
       ),
     /Flow Missing was not found/,
   );
   await assert.rejects(
     () =>
-      runOrgMode(
+      runTestOrgMode(
         { org: "dev", flow: "My_Flow", "from-version": "1", "to-version": "2" },
-        "C:/out",
-        false,
         fakeOrgModeDependencies([flowVersion(1)]),
       ),
     /Flow My_Flow version 2 was not found/,
   );
   await assert.rejects(
     () =>
-      runOrgMode(
+      runTestOrgMode(
         { org: "dev", flow: "My_Flow", "from-version": "2", "to-version": "2" },
-        "C:/out",
-        false,
         fakeOrgModeDependencies([flowVersion(2)]),
       ),
     /must be different flow versions/,
@@ -354,13 +354,7 @@ test("org mode remaps the parser legacy-start error to an actionable message", a
     throw new Error(ERROR_MESSAGES.flowStartNotDefined);
   };
   await assert.rejects(
-    () =>
-      runOrgMode(
-        { org: "dev", flow: "My_Flow", "from-version": "1", "to-version": "2" },
-        "C:/out",
-        false,
-        dependencies,
-      ),
+    () => runTestOrgMode({ org: "dev", flow: "My_Flow", "from-version": "1", "to-version": "2" }, dependencies),
     /My_Flow version 1 or 2 uses the legacy Flow format/,
   );
 });

@@ -1,3 +1,4 @@
+import { escapeHtml } from "../util/escape-html.ts";
 import type { NodeType } from "../model/graph-model.ts";
 import type { SectionSchema } from "./section-schemas.ts";
 
@@ -723,8 +724,4 @@ function diffValue(before: unknown, after: unknown): string {
   if (before === undefined) return insVal(after);
   if (after === undefined) return delVal(before);
   return delVal(before) + " <span class='arrow'>-></span> " + insVal(after);
-}
-
-function escapeHtml(value: unknown): string {
-  return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }

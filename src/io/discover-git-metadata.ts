@@ -13,11 +13,17 @@ export function discoverGitMetadataFiles(
   runner: GitRunner = runGit,
 ): string[] {
   const matcher = createPathMatcher(options.pattern);
-  const files = options.changedOnly
-    ? listChangedGitFiles(options, runner)
-    : [...listGitTree(options.repo, options.fromRef, runner), ...listGitTree(options.repo, options.toRef, runner)];
+  const files = options.changedOnly ? listChangedGitFiles(options, runner).filter(matcher) : [];
+  if (files.length > 0) return [...new Set(files)].sort();
 
-  return [...new Set(files.map(normalizePath))].filter(matcher).sort();
+  const treeFiles = [
+    ...listGitTree(options.repo, options.fromRef, runner),
+    ...listGitTree(options.repo, options.toRef, runner),
+  ];
+  if (!treeFiles.some(matcher)) {
+    console.warn(`No metadata files matched ${options.pattern} at git refs ${options.fromRef} or ${options.toRef}.`);
+  }
+  return options.changedOnly ? [] : [...new Set(treeFiles.filter(matcher))].sort();
 }
 
 export function discoverGitMetadataFilesAtRef(
@@ -26,33 +32,30 @@ export function discoverGitMetadataFilesAtRef(
   pattern: string,
   runner: GitRunner = runGit,
 ): string[] {
-  const matcher = createPathMatcher(pattern);
-  return [...new Set(listGitTree(repo, ref, runner).map(normalizePath))].filter(matcher).sort();
+  return [...new Set(listGitTree(repo, ref, runner).filter(createPathMatcher(pattern)))].sort();
 }
 
 function listGitTree(repo: string, ref: string, runner: GitRunner): string[] {
-  return splitLines(runner(repo, ["ls-tree", "-r", "--name-only", ref]));
+  return splitPaths(runner(repo, ["ls-tree", "-r", "--full-tree", "--name-only", "-z", ref]));
 }
 
 function listChangedGitFiles(options: DiscoverGitMetadataFilesOptions, runner: GitRunner): string[] {
-  return splitLines(
+  return splitPaths(
     runner(options.repo, [
       "diff",
+      "--no-relative",
+      "--no-renames",
       "--name-only",
-      "--diff-filter=ACMRD",
+      "-z",
       options.fromRef,
       options.toRef,
       "--",
-      options.pattern,
     ]),
   );
 }
 
-function splitLines(output: string): string[] {
-  return output
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
+function splitPaths(output: string): string[] {
+  return output.split("\0").filter(Boolean);
 }
 
 function normalizePath(path: string): string {

@@ -46,7 +46,7 @@ jobs:
           node-version: 24
           cache: npm
 
-      # Activate a clean npm via corepack rather than `npm install -g npm@latest`:
+      # Activate a clean npm via corepack rather than `npm install -g npm@11.21.2`:
       # the Node toolcache occasionally ships a broken bundled npm whose internal
       # dependency tree is missing modules (e.g. `sigstore`, required by
       # `npm publish --provenance`). Upgrading in place runs through that same
@@ -55,7 +55,7 @@ jobs:
       - name: Activate a clean npm via corepack
         run: |
           corepack enable
-          corepack prepare npm@latest --activate
+          corepack prepare npm@11.21.2 --activate
           npm --version
 
       - name: Install dependencies

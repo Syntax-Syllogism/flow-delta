@@ -5,6 +5,25 @@ import { build } from "esbuild";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
+const browserAssets = Object.fromEntries(
+  await Promise.all(
+    ["flow.css", "flow.ts", "flexipage.css", "flexipage.ts", "shell.css", "shell-head.ts", "shell.ts"].map(
+      async (name) => {
+        const result = await build({
+          absWorkingDir: join(repoRoot, "src/render/browser"),
+          entryPoints: [name],
+          bundle: true,
+          format: "iife",
+          target: "es2022",
+          write: false,
+          legalComments: "none",
+        });
+        return [name, result.outputFiles[0].text];
+      },
+    ),
+  ),
+);
+
 await build({
   absWorkingDir: repoRoot,
   entryPoints: [
@@ -16,6 +35,7 @@ await build({
     join(repoRoot, "src/ci/flexipage-github-report.ts"),
   ],
   bundle: true,
+  define: { __FLOW_DELTA_BROWSER_ASSETS__: JSON.stringify(browserAssets) },
   packages: "external",
   platform: "node",
   format: "esm",

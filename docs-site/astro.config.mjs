@@ -30,8 +30,7 @@ export default defineConfig({
         llmsTxt: {
           summary:
             "Visual and structured diffs of Salesforce Flow metadata (file, git, org, and as-built modes). CLI: `flow-delta` (npm `@syntax-syllogism/flow-delta`).",
-          intro:
-            "Agents can start with \"Using FlowDelta from an agent\" in the Using FlowDelta section.",
+          intro: 'Agents can start with "Using FlowDelta from an agent" in the Using FlowDelta section.',
         },
       }),
       sidebar,

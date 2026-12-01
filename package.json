@@ -1,6 +1,6 @@
 {
   "name": "@syntax-syllogism/flow-delta",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "type": "module",
   "description": "Semantic visual diff for Salesforce Flows",
   "license": "MIT",
@@ -33,6 +33,7 @@
     "test": "node --import tsx --test test/parser.test.ts test/org-flow.test.ts test/org-sfd.test.ts test/semantic-diff.test.ts test/metadata-io.test.ts test/report-core.test.ts test/gitlab-report.test.ts test/github-report.test.ts test/smoke-common.test.ts test/smoke-github.test.ts test/r2-publish.test.ts test/cloudflare-worker.test.ts test/flexipage-canonicalize.test.ts test/flexipage-delta.test.ts test/cli-flags.test.ts test/compact-format.test.ts test/outline.test.ts",
     "test:parser": "node --import tsx --test test/parser.test.ts",
     "test:org": "node --import tsx --test test/org-flow.test.ts test/org-sfd.test.ts",
+    "version": "node scripts/sync-example-version.mjs",
     "prepublishOnly": "npm run typecheck && npm run build && npm test",
     "render:fixtures": "bash bin/render-fixtures.sh",
     "prepare": "husky"
@@ -74,7 +75,7 @@
     "README.md"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=24"
   },
   "overrides": {
     "re2js": "~2.8.8"

@@ -28,7 +28,7 @@ The graph after parsing and canonicalization.
 
 ```typescript
 interface GraphModel {
-  flowName: string; // Internal API name (e.g., "MyFlow")
+  flowName: string; // Metadata fullName when present, otherwise the label or "(unknown)"
   label: string; // Display label
   processType?: string; // Automation type (e.g., "Flow", "CloudFlow")
   nodes: GraphNode[]; // All nodes in the graph

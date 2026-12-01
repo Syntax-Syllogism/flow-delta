@@ -5,7 +5,7 @@
 [![npm](https://img.shields.io/npm/v/@syntax-syllogism/flow-delta.svg)](https://www.npmjs.com/package/@syntax-syllogism/flow-delta)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Stop reviewing Salesforce Flow changes as raw XML.** FlowDelta compares two versions of a `.flow-meta.xml` file by stable node name. It produces a self-contained interactive HTML page, plus a `diff.json`, showing which nodes and edges were added, deleted, modified, or left alone, with per-property changes.
+**Stop reviewing Salesforce Flow changes as raw XML.** FlowDelta compares two versions of a `.flow-meta.xml` file by stable node name. It produces a self-contained interactive HTML page and an optional `.diff.json`, named using the metadata filename or Flow API name, showing which nodes and edges were added, deleted, modified, or left alone, with per-property changes.
 
 It's inspired by Google's [Flow Lens](https://github.com/google/flow-lens) and built for CI review of GitLab merge requests and GitHub pull requests. We render our own HTML instead of using PlantUML, Graphviz, or Mermaid.
 
@@ -76,9 +76,11 @@ npx flow-delta-github --in flow-delta-out
 
 FlexiPageDelta has matching reporters. Use `flexipage-delta-gitlab` or `flexipage-delta-github` and point `--in` at `flexipage-delta-out`.
 
-The GitHub reporter also accepts `--artifact-urls <manifest.json>` for live-render links you host yourself, such as R2 presigned URLs or Cloudflare Worker URLs. [docs/ci.md](docs/ci.md) has workflow recipes for GitLab and GitHub, private-repo artifact viewing, and smoke tests.
+When changes are reverted, the CI reporters update the existing sticky comment with the current empty state. The GitHub reporter also accepts `--artifact-urls <manifest.json>` for live-render links you host yourself, such as R2 presigned URLs or Cloudflare Worker URLs. [docs/ci.md](docs/ci.md) has workflow recipes for GitLab and GitHub, private-repo artifact viewing, and smoke tests.
 
 ## For agents
+
+Use one input mode per command. Conflicting mode flags exit with code `1`. Git comparisons warn when a pattern matches neither ref.
 
 Use `--format md` for a readable report or `--format json` for structured output. Both print to stdout without writing report files by default.
 

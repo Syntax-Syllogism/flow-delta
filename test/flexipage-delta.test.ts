@@ -326,7 +326,7 @@ test("wireframe renders registry placement, status rows, and defaults to wirefra
   assert.match(html, /<div class="display-controls"><div class="view-toggle"[\s\S]*<div class="theme-toggle"/);
   assert.match(
     html,
-    /\.wireframe-rollup \{[^}]*border:1px solid var\(--modified\)[^}]*background:var\(--modified-fill\)[^}]*color:var\(--modified\)/,
+    /\.wireframe-rollup \{[^}]*border:\s*1px solid var\(--modified\)[^}]*background:\s*var\(--modified-fill\)[^}]*color:\s*var\(--modified\)/,
   );
   assert.doesNotMatch(html, /https?:\/\//);
   assert.ok(TEMPLATE_GEOMETRY["flexipage:recordHomeTemplateDesktop"]);
@@ -347,19 +347,21 @@ test("the default view is resolved in the head, so the outline never flashes fir
   // end-of-body script, the browser would paint the outline and swap it a frame later.
   const head = withWireframe.slice(0, withWireframe.indexOf("<body>"));
   assert.match(head, new RegExp(JSON.stringify(VIEW_STORAGE_KEY)), "head must read the stored view preference");
-  assert.match(head, /documentElement\.dataset\.view/, "head must stamp the view before first paint");
-  assert.match(head, /"wireframe"/, "head must know the default view");
+  assert.match(head, /<html[^>]+data-view="wireframe"/, "the default view is stamped before first paint");
 
   // Visibility is CSS keyed on that stamp. A `hidden` attribute would need JS to undo it,
   // which is the flash we are avoiding.
   assert.doesNotMatch(withWireframe, /<div class="view-canvas"[^>]*hidden/);
-  assert.match(withWireframe, /:root\[data-view="wireframe"\]\s*\[data-view-canvas="outline"\]\s*\{\s*display:none/);
+  assert.match(
+    withWireframe,
+    /:root\[data-view=(?:"wireframe"|wireframe)\]\s*\[data-view-canvas=(?:"outline"|outline)\]\s*\{\s*display:\s*none/,
+  );
 
-  // No wireframe: nothing to resolve, so no head script and no stray view attribute.
+  // Outline-only artifacts need no initial view attribute.
   const outlineOnly = renderOutline(diffPage(await parseFlexiPage(page(body)), await parseFlexiPage(page(body))), {
     template: "custom:unknown",
   });
-  assert.doesNotMatch(outlineOnly.slice(0, outlineOnly.indexOf("<body>")), /dataset\.view/);
+  assert.doesNotMatch(outlineOnly.slice(0, outlineOnly.indexOf("<body>")), /<html[^>]+data-view=/);
 });
 
 test("FlexiPage filters execute in both canvases and keep wireframe cells for context", async () => {

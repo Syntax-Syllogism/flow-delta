@@ -113,7 +113,7 @@ This shouldn't happen. The [canonicalization rules](architecture.md#invariants-t
    A non-trivial flow should be over 100 KB. The timestamp should match your CLI run.
 
 2. **Check the browser console.** Open the `.html`, press F12, and look at the Console for errors. All JS is inline, so network errors are unlikely.
-3. **Check the embedded payload.** The HTML embeds a client-oriented object as the `DATA` constant. It's separate from the optional neighboring `*.diff.json`. View the page source, search for `const DATA =`, and check the JSON is valid. If it's corrupt, the renderer has nothing to show.
+3. **Check the embedded payload.** The HTML embeds the client data as JSON in `<script type="application/json" id="flow-artifact-data">` (FlexiPage uses `flexipage-artifact-data`). It's separate from the optional neighboring `*.diff.json`. View the page source, find that script element, and check the JSON is valid. If it's corrupt, the renderer has nothing to show.
 4. **Try a fixture.** Run `npm run render:fixtures`, then open:
    - `flow-delta-out/fixtures/noop_save.html` (should show zero changes)
    - `flow-delta-out/fixtures/modify_decision.html` (should show decision rule changes)
@@ -169,7 +169,7 @@ See [ci.md](ci.md#github-actions) for the full GitHub flow. Key checks:
 
 2. **Profile the pipeline.** Measure parse, diff, and render time separately. A slow flow usually has many nodes and edges.
 3. **Consider splitting very large flows.** A flow with 500+ nodes lays out slowly. That isn't a bug, and the output is still valid.
-4. **Check your Node version.** Node 18+ is required. Node 20+ is faster. Run `node --version`.
+4. **Check your Node version.** Node 24 or later is required. Run `node --version`.
 
 ## Adding a fixture for your issue
 

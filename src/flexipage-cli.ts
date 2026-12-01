@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { discoverGitMetadataFiles } from "./io/discover-git-metadata.ts";
 import { readMetadataFromFile, readMetadataFromGit } from "./io/read-metadata.ts";
-import { safeFileName } from "./util/file-name.ts";
+import { artifactStem, gitArtifactEntries } from "./util/file-name.ts";
 import { isMainModule } from "./util/is-main-module.ts";
 import { diffPage, type PageDiff } from "./flexipage/diff-page.ts";
 import { parseFlexiPage } from "./flexipage/parse.ts";
@@ -103,6 +103,7 @@ async function runFileMode(oldPath: string, newPath: string, outDir: string, wri
     await parseFlexiPage(readMetadataFromFile(newPath)),
     outDir,
     writeJson,
+    artifactStem(newPath),
   );
 }
 
@@ -116,22 +117,17 @@ async function runGitMode(
   changedOnly: boolean,
 ): Promise<void> {
   let failed = false;
-  for (const filePath of discoverGitMetadataFiles({
-    repo,
-    fromRef: from,
-    toRef: to,
-    pattern,
-    changedOnly,
-  })) {
+  const files = discoverGitMetadataFiles({ repo, fromRef: from, toRef: to, pattern, changedOnly });
+  for (const { file: filePath, stem } of gitArtifactEntries(files)) {
     try {
       const oldXml = readMetadataFromGit(repo, from, filePath);
       const newXml = readMetadataFromGit(repo, to, filePath);
       await writeArtifacts(
-        oldXml ? await parseFlexiPage(oldXml) : emptyPage(),
-        newXml ? await parseFlexiPage(newXml) : emptyPage(),
+        oldXml === null ? emptyPage() : await parseFlexiPage(oldXml),
+        newXml === null ? emptyPage() : await parseFlexiPage(newXml),
         outDir,
         writeJson,
-        filePath,
+        stem,
       );
     } catch (error) {
       failed = true;
@@ -150,10 +146,9 @@ async function writeArtifacts(
   newModel: PageModel,
   outDir: string,
   writeJson: boolean,
-  sourcePath?: string,
+  stem: string,
 ): Promise<void> {
   const diff = diffPage(oldModel, newModel);
-  const stem = safeFileName(diff.pageName === "(unknown)" ? (sourcePath ?? "flexipage") : diff.pageName);
   writeFileSync(join(outDir, `${stem}.html`), renderOutline(diff, { template: newModel.header.template }), "utf8");
   if (writeJson) writeFileSync(join(outDir, `${stem}.diff.json`), JSON.stringify(diff, null, 2), "utf8");
   console.log(

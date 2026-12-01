@@ -22,7 +22,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - name: Install dependencies
@@ -36,3 +36,16 @@ jobs:
 
       - name: Test
         run: npm run test
+
+      - name: Check formatting
+        run: npx --no-install prettier --check .
+
+      - name: Lint Markdown
+        run: npx --no-install markdownlint-cli2 "**/*.md"
+
+      - name: Run built entrypoints
+        run: |
+          for bin in cli gitlab-report github-report flexipage-cli flexipage-gitlab-report flexipage-github-report; do
+            node "dist/$bin.js" --version
+          done
+          node dist/cli.js --old fixtures/diff/modify_decision/before.flow-meta.xml --new fixtures/diff/modify_decision/after.flow-meta.xml --out "$RUNNER_TEMP/flow-delta"

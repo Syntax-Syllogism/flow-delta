@@ -103,7 +103,7 @@ export function withOutlineConnectors(model: GraphModel, parsed: ParsedFlow): Gr
       }
       default: {
         if (outgoing.length > 0) return outgoing;
-        // The parser never visits nodes reachable only through a wait event.
+        // The outline also prints disconnected elements and their outgoing connectors.
         const { connector, connectors, faultConnector } = raw as {
           connector?: FlowConnector | FlowConnector[];
           connectors?: FlowConnector | FlowConnector[];

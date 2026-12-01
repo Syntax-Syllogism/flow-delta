@@ -37,7 +37,8 @@ Shared pieces:
 
 - `deepDiff` supplies generic `{path, before, after}` property changes.
 - `report-core.ts` has a vocabulary-driven comment builder used by both products.
-- `render/shell.ts` is the shared offline artifact shell, used by the FlexiPage outline renderer and Flow's graph renderer. It owns the common theme, filter, and detail-panel chrome. Each renderer keeps its own canvas and product-specific client behavior.
+- `gitlab-adapter.ts` and `github-adapter.ts` make the platform API calls for the shared CI core.
+- `render/shell.ts` is the shared offline artifact shell (its browser code lives in `render/browser/`), used by the FlexiPage outline renderer and Flow's graph renderer. It owns the common theme, filter, and detail-panel chrome. Each renderer keeps its own canvas and product-specific client behavior.
 
 ## Model and identity rules
 
@@ -83,8 +84,8 @@ npx flexipage-delta \
 ```
 
 - `--path` accepts a literal path, or a glob using `*`, `**`, and `?`.
-- Added and deleted pages are found from the union of both refs. A deleted page keeps the old page label for its output name.
-- Each page writes `<safe-name>.html`. With `--json`, it also writes `<safe-name>.diff.json`.
+- Added and deleted pages are found from the union of both refs. Output stems come from the file path, not the page label. See [output naming](cli.md#output).
+- Each page writes `<stem>.html`. With `--json`, it also writes `<stem>.diff.json`.
 - The default output directory is `./flexipage-delta-out`.
 - `flexipage-delta --help` and `flexipage-delta --version` work as described in [CLI usage](cli.md#help-and-version).
 
@@ -161,7 +162,7 @@ The package ships two reporters:
 - `flexipage-delta-gitlab` for GitLab MR comments.
 - `flexipage-delta-github` for GitHub PR comments.
 
-Both read non-zero `*.diff.json` files and reuse the existing artifact-link and sticky-comment patterns.
+Both read non-zero `*.diff.json` files and reuse the existing artifact-link and sticky-comment patterns. The platform adapters (`src/ci/gitlab-adapter.ts`, `src/ci/github-adapter.ts`) list existing comments 100 per page. When no page has changes, an existing sticky comment is refreshed with the empty-state message (see [ci.md](ci.md)).
 
 - The FlexiPage marker is `<!-- FlexiPageDelta:report -->`.
 - The summary columns are page, component counts, region counts, page attributes, and the artifact link.

@@ -1,3 +1,5 @@
+import { escapeHtml } from "../util/escape-html.ts";
+export { escapeHtml };
 import type { ItemDiff } from "./diff-page.ts";
 
 export function renderItem(item: ItemDiff): string {
@@ -9,8 +11,4 @@ export function renderItem(item: ItemDiff): string {
 export function itemFacetRefs(item: ItemDiff): string[] {
   const value = item.after ?? item.before;
   return value?.kind === "component" ? value.facetRefs : [];
-}
-
-export function escapeHtml(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }

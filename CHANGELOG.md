@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-01
+
+### Changed
+
+- **Breaking:** Require Node.js 24 or later, matching the Node version that CI and the OIDC trusted-publishing workflow use
+- Name Flow and FlexiPage artifacts from metadata paths or API names; CI reporters use the artifact filename for links
+- Validate Flow CLI mode flags and warn when Git comparison patterns match neither ref
+- Git comparisons use repository-root paths and show renames as removals and additions
+- Refresh existing GitHub and GitLab comments after changes are reverted
+- Paginate comment lookup for GitHub and GitLab
+- Require the HMAC signing secret in the example Worker before it reads private artifacts
+- Bundle typed browser scripts and styles into offline Flow and FlexiPage artifacts
+
+### Fixed
+
+- Include wait event, scheduled, and fault connectors in Flow diffs, including edges reachable through those connectors
+- Allow up to 64 MiB of subprocess output from Git and Salesforce CLIs
+- Reject unsafe Salesforce CLI arguments on Windows
+- Update the FlexiPage GitHub comment endpoint
+- Keep the GitHub Actions example's version pin in sync with releases
+- Check formatting, Markdown, and the built entrypoints in CI
+- Pin the publish workflow's npm version
+
 ## [0.11.0] - 2026-11-29
 
 ### Added

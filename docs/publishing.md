@@ -7,9 +7,11 @@ description: Build, package, and release FlowDelta to npm.
 
 FlowDelta is published to npm as `@syntax-syllogism/flow-delta`.
 
+The npm version lifecycle synchronizes the GitHub Actions example's caret pin with the package major and minor version. The release tool stages the updated example with the manifest and lockfile.
+
 ## Build
 
-`npm run build` runs [`scripts/build.mjs`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.11.0/scripts/build.mjs), which bundles the six CLI and reporter entrypoints:
+`npm run build` runs [`scripts/build.mjs`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.0/scripts/build.mjs), which bundles the six CLI and reporter entrypoints:
 
 - `dist/cli.js`
 - `dist/gitlab-report.js`

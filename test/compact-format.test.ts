@@ -180,7 +180,7 @@ test("explicit output options preserve the existing HTML and JSON artifacts", as
   const defaultOut = join(cwd, "flow-delta-out");
   const plain = await run([...fileArgs, "--json"], cwd);
   assert.equal(plain.exitCode, 0, plain.stderr);
-  const files = ["modify_decision.diff.json", "modify_decision.html"];
+  const files = ["after.diff.json", "after.html"];
   assert.deepEqual(readdirSync(defaultOut).sort(), files);
   const originals = files.map((file) => readFileSync(join(defaultOut, file)));
   rmSync(defaultOut, { recursive: true });
@@ -197,8 +197,8 @@ test("explicit output options preserve the existing HTML and JSON artifacts", as
   const explicit = await run([...fileArgs, "--format", "json", "--out", "custom"], cwd);
   parseCompact(explicit);
   const customOut = join(cwd, "custom");
-  assert.deepEqual(readdirSync(customOut), ["modify_decision.html"]);
-  assert.deepEqual(readFileSync(join(customOut, "modify_decision.html")), originals[1]);
+  assert.deepEqual(readdirSync(customOut), ["after.html"]);
+  assert.deepEqual(readFileSync(join(customOut, "after.html")), originals[1]);
 });
 
 test("format validation keeps stdout empty and creates no artifacts", async (t) => {

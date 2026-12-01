@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm install --no-save @syntax-syllogism/flow-delta@^0.10
+      - run: npm install --no-save @syntax-syllogism/flow-delta@^0.12
       - run: |
           ./node_modules/.bin/flow-delta \
             --repo . \

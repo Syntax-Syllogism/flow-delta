@@ -81,22 +81,39 @@ function isAuthenticationFailure(detail: string): boolean {
   );
 }
 
-function quoteWindowsShellArg(value: string): string {
-  if (!/[\s"]/.test(value)) {
-    return value;
+const SALESFORCE_MAX_BUFFER = 64 * 1024 * 1024;
+
+class SalesforceOutputLimit extends SfCliError {
+  constructor(cli: string) {
+    super(`The \`${cli}\` CLI exceeded the 64 MiB output limit.`);
   }
-  return `"${value.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, "$1$1")}"`;
+}
+
+export function salesforceProcessArgs(args: string[], platform = process.platform): string[] {
+  if (platform !== "win32") return args;
+  if (args.some((arg) => /[%!"&|<>^()\r\n\0]/.test(arg))) {
+    throw new SfCliError("Salesforce CLI arguments contain characters unsupported by the Windows command shell.");
+  }
+  return args.map((arg) => (/\s/.test(arg) || !arg ? `"${arg.replace(/(\\+)$/g, "$1$1")}"` : arg));
+}
+
+function validateOrg(org: string): void {
+  if (org !== org.trim() || !/^[\p{L}\p{N}_][\p{L}\p{N}._@+ -]*$/u.test(org)) {
+    throw new SfCliError("Supply a Salesforce org alias or username using letters, numbers, spaces, and ._@+-.");
+  }
 }
 
 function defaultSfRunner(args: string[], cwd?: string): string {
+  const windows = process.platform === "win32";
+  const processArgs = salesforceProcessArgs(args);
   try {
-    const windows = process.platform === "win32";
-    return execFileSync(windows ? "sf.cmd" : "sf", windows ? args.map(quoteWindowsShellArg) : args, {
+    return execFileSync(windows ? "sf.cmd" : "sf", processArgs, {
       cwd,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       shell: windows,
       timeout: SF_TIMEOUT_MS,
+      maxBuffer: SALESFORCE_MAX_BUFFER,
     });
   } catch (error) {
     const processError = error as {
@@ -105,6 +122,7 @@ function defaultSfRunner(args: string[], cwd?: string): string {
       killed?: boolean;
       signal?: string;
     };
+    if (processError.code === "ENOBUFS") throw new SalesforceOutputLimit("sf");
     const detail = String(processError.stderr ?? "").toLowerCase();
     if (processError.code === "ENOENT" || detail.includes("not recognized") || detail.includes("command not found")) {
       throw new SfCliError("Salesforce CLI (`sf`) was not found on PATH. Install Salesforce CLI and try again.");
@@ -127,15 +145,13 @@ function defaultSfRunner(args: string[], cwd?: string): string {
 
 function defaultSfdRunner(args: string[], cwd?: string): string {
   const windows = process.platform === "win32";
-  if (windows && args.some((arg) => /[%!"&|<>^()\r\n]/.test(arg))) {
-    throw new SfdUnavailable("sfd could not pass the request arguments to its Windows shim");
-  }
-  return execFileSync(windows ? "sfd.cmd" : "sfd", windows ? args.map(quoteWindowsShellArg) : args, {
+  return execFileSync(windows ? "sfd.cmd" : "sfd", salesforceProcessArgs(args), {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     shell: windows,
     timeout: SF_TIMEOUT_MS,
+    maxBuffer: SALESFORCE_MAX_BUFFER,
   });
 }
 
@@ -144,8 +160,9 @@ function runSfdJson(args: string[], cwd: string | undefined, runner: SfdRunner):
   try {
     stdout = runner(args, cwd);
   } catch (error) {
-    if (error instanceof SfdUnavailable) throw error;
+    if (error instanceof SfdUnavailable || error instanceof SfCliError) throw error;
     const processError = error as { code?: string; stderr?: Buffer | string; killed?: boolean; signal?: string } | null;
+    if (processError?.code === "ENOBUFS") throw new SalesforceOutputLimit("sfd");
     const detail = String(processError?.stderr ?? "").toLowerCase();
     if (processError?.code === "ENOENT" || detail.includes("not recognized") || detail.includes("command not found")) {
       throw new SfdUnavailable("sfd was not found on PATH. Install sfd or unset FLOW_DELTA_SF_CLI.");
@@ -189,6 +206,7 @@ function withOrgCli<T>(
   try {
     return sfd(deps.sfd ?? defaultSfdRunner, cli === "sfd");
   } catch (error) {
+    if (error instanceof SfCliError) throw error;
     const reason = error instanceof SfdUnavailable ? error.message : SFD_UNEXPECTED_RESPONSE;
     if (cli === "sfd") throw new SfCliError(reason);
     const debug = deps.debug ?? (process.env.FLOW_DELTA_DEBUG === "1" ? console.error : undefined);
@@ -211,6 +229,7 @@ export function runSfJson(args: string[], cwd?: string, runner: SfRunner = defau
       killed?: boolean;
       signal?: string;
     };
+    if (processError.code === "ENOBUFS") throw new SalesforceOutputLimit("sf");
     if (processError.code === "ENOENT") {
       throw new SfCliError("Salesforce CLI (`sf`) was not found on PATH. Install Salesforce CLI and try again.");
     }
@@ -254,6 +273,7 @@ export function listFlowVersions(
   runner: SfRunner = defaultSfRunner,
   deps: OrgIoDeps = {},
 ): FlowVersion[] {
+  validateOrg(org);
   const query = versionQuery(developerName);
   return withOrgCli(
     runner,
@@ -478,6 +498,7 @@ export function retrieveFlowVersions(
   runner: SfRunner = defaultSfRunner,
   deps: OrgIoDeps = {},
 ): RetrievedFlowVersions {
+  validateOrg(org);
   if (
     versions.length < 1 ||
     versions.length > 2 ||

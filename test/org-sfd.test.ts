@@ -1,3 +1,4 @@
+import { salesforceProcessArgs } from "../src/io/read-flow-from-org.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
@@ -315,3 +316,44 @@ for (const [name, xml] of [
     assert.equal(sfCalls, 1);
   });
 }
+
+test("both Windows wrappers reject cmd.exe syntax and quote a query with spaces", () => {
+  assert.deepEqual(salesforceProcessArgs(["query", "SELECT Id FROM Flow", "user@example.com"], "win32"), [
+    "query",
+    '"SELECT Id FROM Flow"',
+    "user@example.com",
+  ]);
+  for (const value of ["dev&other", "dev|other", "dev^other", "dev%var%", "dev!var!", 'dev"other', "dev\nother"]) {
+    assert.throws(() => salesforceProcessArgs([value], "win32"), /unsupported by the Windows command shell/);
+  }
+});
+
+test("automatic mode validates an org alias before either runner can spawn", () => {
+  assert.throws(
+    () =>
+      listFlowVersions("dev&other", undefined, undefined, {
+        cli: "auto",
+        sfd: () => assert.fail("unsafe org reached sfd"),
+        sf: () => assert.fail("unsafe org reached sf"),
+      }),
+    /Supply a Salesforce org alias/,
+  );
+});
+
+test("automatic fallback applies Windows argument validation to the sf request", () => {
+  let checkedFallback = false;
+  assert.throws(
+    () =>
+      retrieveFlowVersions("dev", "Unsafe&Flow", [1], {}, undefined, {
+        cli: "auto",
+        sfd: () => assert.fail("sfd must reject an invalid Flow developer name"),
+        sf: (args) => {
+          checkedFallback = true;
+          salesforceProcessArgs(args, "win32");
+          return assert.fail("unsafe arguments reached the Windows sf process");
+        },
+      }),
+    /unsupported by the Windows command shell/,
+  );
+  assert.equal(checkedFallback, true);
+});

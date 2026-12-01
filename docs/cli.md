@@ -17,6 +17,8 @@ From a source checkout, run the TypeScript entry point through the local runner:
 
 The CLI has four modes. They're mutually exclusive, and the flags you pass select one.
 
+Choose one input mode per invocation. FlowDelta rejects flags from other modes before reading inputs or creating the output directory. In Git mode, `--changed-only` belongs to comparisons, and `--at` belongs to snapshots.
+
 ## As-built mode: render one current Flow
 
 As-built mode makes a self-contained snapshot of a single Flow. There's no before and after, so the artifact uses element-type colors, an element inventory, read-only property panels, and a provenance footer.
@@ -33,7 +35,7 @@ npx @syntax-syllogism/flow-delta --as-built --org my-org --flow My_Flow --flow-v
 npx @syntax-syllogism/flow-delta --as-built --repo /path/to/repo --at v1.2 --path 'force-app/**/*.flow-meta.xml'
 ```
 
-Give exactly one of the three input forms. `--json` writes the machine-readable snapshot as `<flowName>.diff.json`, and `--out` picks the output directory. As-built mode can't be combined with diff version flags (`--old`, `--new`, `--from`, `--to`, `--from-version`, `--to-version`) or with `--interactive`, `--changed-only`, or `--keep`.
+Give exactly one of the three input forms. The Git pattern is relative to the repository root. A snapshot with no matches fails. `--json` writes the machine-readable snapshot as `<stem>.diff.json`, and `--out` picks the output directory. As-built mode can't be combined with diff version flags (`--old`, `--new`, `--from`, `--to`, `--from-version`, `--to-version`) or with `--interactive`, `--changed-only`, or `--keep`.
 
 ### Explain a Flow
 
@@ -85,16 +87,17 @@ npx @syntax-syllogism/flow-delta \
 
 - `--repo` is the repository to read.
 - `--from` and `--to` are the two git refs: SHAs, branches, or tags.
-- `--path` is a file path or glob (`*` within a segment, `**` across segments, `?`). Files are found with `git ls-tree -r --name-only` on **both** refs and unioned, so additions, deletions, and renames all show up.
-- `--changed-only` is optional. It keeps only the discovered files that also appear in `git diff --name-only --diff-filter=ACMRD <from> <to> -- <pathspec>`, so only flows that changed are rendered.
+- `--path` is a repository-root-relative path or glob (`*` within a segment, `**` across segments, `?`), even when `--repo` points to a subdirectory. Full-tree discovery unions the paths from both refs.
+- `--changed-only` uses Git's changed path list with rename detection disabled. Renames appear as removal at the old path and addition at the new path.
+- If the pattern matches neither tree, the CLI warns on stderr and succeeds with an empty report. A pattern that matches only unchanged files succeeds quietly in changed-only mode.
 
 `--repo`, `--from`, `--to`, and `--path` are all required. `--changed-only` is the only optional one.
 
-Both products share the metadata and Git input boundary described in [metadata-io.md](metadata-io.md). It normalizes path separators, removes duplicates, and returns paths in a stable order. Flag validation and default patterns stay in each CLI.
+Both products share the metadata and Git input boundary described in [metadata-io.md](metadata-io.md). It normalizes pattern separators, reads Git paths without unquoting or trimming, and returns distinct paths in a stable order. Flag validation and default patterns stay in each CLI.
 
 ## Org mode: compare two versions from Salesforce
 
-Org mode reuses the Salesforce CLI's authentication. It retrieves two historical Flow versions as metadata XML and sends them through the same pipeline as file mode:
+Org mode reuses the Salesforce CLI's authentication. The alias or username must start with a letter, digit, or underscore and can also contain internal spaces, periods, hyphens, plus signs, and `@`. Both Salesforce runners reject unsupported Windows shell characters before invoking a command shim. It retrieves two historical Flow versions as metadata XML and sends them through the same pipeline as file mode:
 
 ```bash
 npx @syntax-syllogism/flow-delta \
@@ -135,7 +138,7 @@ On Windows, FlowDelta uses the `sfd.cmd` and `sf.cmd` shims. The shell that laun
 `--help` (or `-h`) prints the usage text. `--version` prints the binary name and the package version, then exits:
 
 ```bash
-npx flow-delta --version      # flow-delta 0.10.0
+npx flow-delta --version      # flow-delta 0.11.0
 ```
 
 All six binaries in the package support both flags: `flow-delta`, `flexipage-delta`, `flow-delta-gitlab`, `flow-delta-github`, `flexipage-delta-gitlab`, and `flexipage-delta-github`. `--version` is checked before any other argument is parsed, so it doesn't read inputs or write output, even when other flags are present. An unknown option exits with code 1 and an error message instead of a stack trace.
@@ -144,10 +147,10 @@ All six binaries in the package support both flags: `flow-delta`, `flexipage-del
 
 For each flow, the output directory gets:
 
-- `<flowName>.html`, the self-contained interactive diff or snapshot. Open it in a browser.
-- `<flowName>.diff.json`, the machine-readable `FlowDiff`, only with `--json`. As-built output has `mode: "snapshot"` and `present` nodes and edges.
+Output stems come from `artifactStem` in `src/util/file-name.ts`. FlowDelta uses the new XML file's name in file mode, the Flow API name (`developerName`) in org mode, and the metadata file's name in Git mode. An as-built file uses its own name, and as-built org output uses the Flow API name. The stem drops the `.flow-meta.xml` suffix. A short, deterministic hash is appended when a name needs sanitizing, ends in a dot, or comes from a nested Git path. Git mode checks for stem collisions and fails the run with `Artifact filename collision`. FlexiPageDelta uses the same rules, with `.flexipage-meta.xml` as the suffix.
 
-The file name comes from the flow name through `safeFileName`, which collapses non-alphanumerics to `_`. A **deleted** flow keeps its _old_ name.
+- `<stem>.html`, the self-contained interactive diff or snapshot. Open it in a browser.
+- `<stem>.diff.json`, the machine-readable `FlowDiff`, only with `--json`. As-built output has `mode: "snapshot"` and `present` nodes and edges.
 
 The CLI prints one summary line per flow:
 
@@ -186,7 +189,7 @@ flow-delta --org dev --flow My_Flow --from-version 1 --to-version 2 --format jso
 Stdout contains only the report. Flow summaries, progress, and errors go to stderr. Formatted org diffs require `--flow`, `--from-version`, and `--to-version`.
 `--format` cannot be combined with `--interactive`.
 
-With `--format`, pass `--out` to also write HTML or `--json` to write HTML and `<flowName>.diff.json`.
+With `--format`, pass `--out` to also write HTML or `--json` to write HTML and `<stem>.diff.json`.
 `--json` uses `./flow-delta-out` when `--out` is omitted. The file still uses the existing `FlowDiff` schema that CI reporters read.
 
 ## Render fixture artifacts
@@ -227,4 +230,4 @@ npx flexipage-delta \
   --json
 ```
 
-The output is `<safe-page-name>.html`, plus `<safe-page-name>.diff.json` with JSON output on. The summary counts components, regions, region metadata changes, and page attributes. See [flexipage.md](flexipage.md) for the identity and canonicalization rules and how the outline behaves.
+The output is `<stem>.html`, plus `<stem>.diff.json` with JSON output on. Stems follow the [output naming rules](#output). The summary counts components, regions, region metadata changes, and page attributes. See [flexipage.md](flexipage.md) for the identity and canonicalization rules and how the outline behaves.

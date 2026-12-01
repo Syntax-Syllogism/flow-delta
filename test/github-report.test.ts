@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { artifactUrl, main, upsertComment } from "../src/ci/github-report.ts";
+import { main as flexiMain, upsertComment as upsertFlexiComment } from "../src/ci/flexipage-github-report.ts";
 
 test("artifactUrl builds the run-artifacts page URL", () => {
   const url = artifactUrl({
@@ -16,91 +17,106 @@ test("artifactUrl builds the run-artifacts page URL", () => {
   assert.equal(url, "https://github.com/acme/flow-lens/actions/runs/123");
 });
 
-test("upsertComment PATCHes an existing sticky comment when present", async () => {
-  const requests: Array<{ url: string; method: string; headers: Headers; body?: string }> = [];
-  const fetchImpl = async (input: string | URL, init: RequestInit = {}) => {
-    const headers = new Headers(init.headers);
-    requests.push({
-      url: String(input),
-      method: init.method ?? "GET",
-      headers,
-      body: typeof init.body === "string" ? init.body : undefined,
-    });
+for (const [product, upsert] of [
+  ["FlowDelta", upsertComment],
+  ["FlexiPageDelta", upsertFlexiComment],
+] as const) {
+  test(`${product} upsertComment PATCHes an existing sticky comment when present on page two`, async () => {
+    const requests: Array<{ url: string; method: string; headers: Headers; body?: string }> = [];
+    const fetchImpl = async (input: string | URL, init: RequestInit = {}) => {
+      const headers = new Headers(init.headers);
+      requests.push({
+        url: String(input),
+        method: init.method ?? "GET",
+        headers,
+        body: typeof init.body === "string" ? init.body : undefined,
+      });
 
-    if (String(input).includes("/issues/2/comments?")) {
-      return jsonResponse([{ id: 7, body: "<!-- FlowDelta:report -->\nold" }]);
-    }
-    return jsonResponse({ id: 7 });
-  };
+      if (String(input).endsWith("page=1")) {
+        return jsonResponse(Array.from({ length: 100 }, (_, id) => ({ id, body: "noise" })));
+      }
+      if (String(input).endsWith("page=2")) {
+        return jsonResponse([{ id: 7, body: `<!-- ${product}:report -->\nold` }]);
+      }
+      return jsonResponse({ id: 7 });
+    };
 
-  await upsertComment(
-    {
-      apiUrl: "https://api.github.com",
-      owner: "acme",
-      repo: "flow-lens",
-      prNumber: "2",
-      serverUrl: "https://github.com",
-      runId: "3",
-      token: "secret",
-      marker: "<!-- FlowDelta:report -->",
-    },
-    "new body",
-    fetchImpl as typeof fetch,
-  );
-
-  assert.deepEqual(
-    requests.map((request) => ({
-      url: request.url,
-      method: request.method,
-      auth: request.headers.get("Authorization"),
-    })),
-    [
+    await upsert(
       {
-        url: "https://api.github.com/repos/acme/flow-lens/issues/2/comments?per_page=100&page=1",
-        method: "GET",
-        auth: "Bearer secret",
+        apiUrl: "https://api.github.com",
+        owner: "acme",
+        repo: "flow-lens",
+        prNumber: "2",
+        serverUrl: "https://github.com",
+        runId: "3",
+        token: "secret",
       },
-      { url: "https://api.github.com/repos/acme/flow-lens/issues/comments/7", method: "PATCH", auth: "Bearer secret" },
-    ],
-  );
-  assert.equal(JSON.parse(requests[1].body ?? "{}").body, "new body");
-  assert.ok(!requests.some((request) => request.url.endsWith("/user")));
-});
+      "new body",
+      fetchImpl as typeof fetch,
+    );
 
-test("upsertComment POSTs a new sticky comment when none exists", async () => {
-  const requests: Array<{ url: string; method: string }> = [];
-  const fetchImpl = async (input: string | URL, init: RequestInit = {}) => {
-    requests.push({
-      url: String(input),
-      method: init.method ?? "GET",
-    });
+    assert.deepEqual(
+      requests.map((request) => ({
+        url: request.url,
+        method: request.method,
+        auth: request.headers.get("Authorization"),
+      })),
+      [
+        {
+          url: "https://api.github.com/repos/acme/flow-lens/issues/2/comments?per_page=100&page=1",
+          method: "GET",
+          auth: "Bearer secret",
+        },
+        {
+          url: "https://api.github.com/repos/acme/flow-lens/issues/2/comments?per_page=100&page=2",
+          method: "GET",
+          auth: "Bearer secret",
+        },
+        {
+          url: "https://api.github.com/repos/acme/flow-lens/issues/comments/7",
+          method: "PATCH",
+          auth: "Bearer secret",
+        },
+      ],
+    );
+    assert.equal(JSON.parse(requests[2].body ?? "{}").body, "new body");
+    assert.ok(!requests.some((request) => request.url.endsWith("/user")));
+  });
 
-    if (String(input).includes("/issues/2/comments?")) {
-      return jsonResponse([{ id: 7, body: "noise" }]);
-    }
-    return jsonResponse({ id: 8 });
-  };
+  test(`${product} upsertComment POSTs a new sticky comment when none exists`, async () => {
+    const requests: Array<{ url: string; method: string }> = [];
+    const fetchImpl = async (input: string | URL, init: RequestInit = {}) => {
+      requests.push({
+        url: String(input),
+        method: init.method ?? "GET",
+      });
 
-  await upsertComment(
-    {
-      apiUrl: "https://api.github.com",
-      owner: "acme",
-      repo: "flow-lens",
-      prNumber: "2",
-      serverUrl: "https://github.com",
-      runId: "3",
-      token: "secret",
-      marker: "<!-- FlowDelta:report -->",
-    },
-    "new body",
-    fetchImpl as typeof fetch,
-  );
+      if (String(input).includes("/issues/2/comments?")) {
+        return jsonResponse([{ id: 7, body: "noise" }]);
+      }
+      return jsonResponse({ id: 8 });
+    };
 
-  assert.deepEqual(requests, [
-    { url: "https://api.github.com/repos/acme/flow-lens/issues/2/comments?per_page=100&page=1", method: "GET" },
-    { url: "https://api.github.com/repos/acme/flow-lens/issues/2/comments", method: "POST" },
-  ]);
-});
+    await upsert(
+      {
+        apiUrl: "https://api.github.com",
+        owner: "acme",
+        repo: "flow-lens",
+        prNumber: "2",
+        serverUrl: "https://github.com",
+        runId: "3",
+        token: "secret",
+      },
+      "new body",
+      fetchImpl as typeof fetch,
+    );
+
+    assert.deepEqual(requests, [
+      { url: "https://api.github.com/repos/acme/flow-lens/issues/2/comments?per_page=100&page=1", method: "GET" },
+      { url: "https://api.github.com/repos/acme/flow-lens/issues/2/comments", method: "POST" },
+    ]);
+  });
+}
 
 test("sample GitHub workflow grants pull-requests write and uploads the artifact", () => {
   const config = readFileSync(join(process.cwd(), "examples", "github-actions.yml"), "utf8").replace(/\r\n/g, "\n");
@@ -116,13 +132,8 @@ test("sample GitHub workflow pins a package version that ships every binary it c
     version: string;
     bin: Record<string, string>;
   };
-  // ^0.3 installed 0.3.x, which predates flexipage-delta and the GitHub reporters.
-  const pin = /@syntax-syllogism\/flow-delta@\^(\d+)\.(\d+)/.exec(config);
-  assert.ok(pin, "workflow should pin the package with a caret range");
-  const [pinMajor, pinMinor] = [Number(pin[1]), Number(pin[2])];
-  const [curMajor, curMinor] = pkg.version.split(".").map(Number);
-  assert.ok(pinMajor === 0 && pinMinor >= 10, `pin ^${pinMajor}.${pinMinor} is older than 0.10`);
-  assert.ok(pinMajor < curMajor || (pinMajor === curMajor && pinMinor <= curMinor), "pin is newer than package.json");
+  const minor = pkg.version.split(".").slice(0, 2).join(".");
+  assert.equal(/@syntax-syllogism\/flow-delta@\^(\d+\.\d+)\b/.exec(config)?.[1], minor);
   for (const bin of config.matchAll(/node_modules\/\.bin\/([\w-]+)/g)) {
     assert.ok(bin[1] in pkg.bin, `workflow calls ${bin[1]}, which package.json does not ship`);
   }
@@ -218,32 +229,66 @@ test("main() no-ops when no PR number can be resolved", async () => {
   assert.equal(fetchCalls, 0);
 });
 
-test("main() no-ops when there are no changed diffs", async () => {
-  const inputDir = writeFixtureDir({
-    "flow.diff.json": diffFixture({}),
-  });
-  const eventPath = writeEventFile({ pull_request: { number: 42 } });
-  let fetchCalls = 0;
-
-  await withEnv(
-    {
-      GITHUB_EVENT_PATH: eventPath,
-      GITHUB_REPOSITORY: "acme/flow-lens",
-      GITHUB_RUN_ID: "9",
-      GITHUB_TOKEN: "secret",
-    },
-    () =>
-      withFetch(
-        async () => {
-          fetchCalls += 1;
-          return jsonResponse({});
+for (const [product, run] of [
+  ["FlowDelta", main],
+  ["FlexiPageDelta", flexiMain],
+] as const) {
+  test(`${product} clears a reverted GitHub report and skips creation for an empty report`, async () => {
+    const inputDir = writeFixtureDir(
+      product === "FlowDelta"
+        ? { "flow.diff.json": diffFixture({}) }
+        : {
+            "page.diff.json": {
+              pageName: "Unchanged Page",
+              summary: {
+                addedComponents: 0,
+                removedComponents: 0,
+                modifiedComponents: 0,
+                addedRegions: 0,
+                removedRegions: 0,
+                modifiedRegions: 0,
+                changedPageAttributes: 0,
+              },
+            },
+          },
+    );
+    for (const existing of [false, true]) {
+      const requests: { method: string; url: string; body?: string }[] = [];
+      await withFetch(
+        async (input, init) => {
+          requests.push({ method: init?.method ?? "GET", url: String(input), body: init?.body as string });
+          if (init?.method) return jsonResponse({ id: 7 });
+          return jsonResponse(existing ? [{ id: 7, body: `<!-- ${product}:report -->` }] : []);
         },
-        () => runMain(["--in", inputDir]),
-      ),
-  );
-
-  assert.equal(fetchCalls, 0);
-});
+        () =>
+          run([
+            "--in",
+            inputDir,
+            "--pr",
+            "42",
+            "--repo",
+            "acme/flow-lens",
+            "--run-id",
+            "9",
+            "--token",
+            "secret",
+            "--commit-sha",
+            "123456789",
+          ]),
+      );
+      assert.deepEqual(
+        requests.map(({ method }) => method),
+        existing ? ["GET", "PATCH"] : ["GET"],
+      );
+      if (existing) {
+        assert.match(requests[1].url, /issues\/comments\/7$/);
+        const { body } = JSON.parse(requests[1].body!);
+        assert.match(body, /_No (Flow|FlexiPage) changes/);
+        assert.match(body, /1234567/);
+      }
+    }
+  });
+}
 
 test("main() posts a comment for an attribute-only diff (no node/edge changes)", async () => {
   const inputDir = writeFixtureDir({
@@ -286,7 +331,7 @@ test("main() links a provided artifact URL manifest entry when available", async
     "flow.diff.json": diffFixture({ addedNodes: 1 }),
   });
   const urlsPath = join(inputDir, "urls.json");
-  writeFileSync(urlsPath, JSON.stringify({ "Test_Flow.html": "https://worker.example/Test_Flow.html" }), "utf8");
+  writeFileSync(urlsPath, JSON.stringify({ "flow.html": "https://worker.example/flow.html" }), "utf8");
   const eventPath = writeEventFile({ pull_request: { number: 42 } });
   const requests: Array<{ method: string; body?: string }> = [];
 
@@ -315,7 +360,7 @@ test("main() links a provided artifact URL manifest entry when available", async
 
   const posted = requests.find((request) => request.method === "POST");
   assert.ok(posted);
-  assert.match(JSON.parse(posted.body ?? "{}").body, /https:\/\/worker\.example\/Test_Flow\.html/);
+  assert.match(JSON.parse(posted.body ?? "{}").body, /https:\/\/worker\.example\/flow\.html/);
   assert.doesNotMatch(JSON.parse(posted.body ?? "{}").body, /actions\/runs\/9/);
 });
 

@@ -9,7 +9,7 @@ FlowDelta is a TypeScript CLI that compares Salesforce Flow metadata and produce
 
 ## Prerequisites
 
-- Node.js 18 or later (`node --version`)
+- Node.js 24 or later (`node --version`)
 - npm, which comes with Node
 - git
 - Real Flow metadata to try it on (optional, but more fun)
@@ -77,9 +77,12 @@ src/
   model/                # Graph model types and canonicalization (graph-model.ts, build-model.ts)
   diff/                 # Deep diff and model comparison (deep-diff.ts, diff-model.ts)
   render/               # HTML rendering and layout (render-html.ts, layout.ts, section-schemas.ts)
-  ci/                   # GitLab + GitHub reporting (report-core.ts, gitlab-report.ts, github-report.ts)
-  util/                 # Helpers
-  cli.ts                # Entry point and arg parsing
+  render/browser/       # Client scripts and CSS, bundled into the offline artifacts
+  flexipage/            # FlexiPageDelta parse, canonicalize, diff, and render
+  ci/                   # GitLab + GitHub reporters and platform adapters (report-core.ts, gitlab-adapter.ts, github-adapter.ts)
+  cli/                  # Per-mode orchestration and option parsing (options.ts, file-mode.ts, artifacts.ts)
+  util/                 # Helpers (file-name.ts, version.ts, ...)
+  cli.ts                # Entry point; delegates to cli/
 
 test/
   semantic-diff.test.ts # Main test suite with fixtures
@@ -149,6 +152,6 @@ XML (after)  ┘              (build-model)├─► FlowDiff ─► layout ─�
 - [Architecture](architecture.md), for the pipeline.
 - [Rendering](render.md), for the interactive HTML.
 - The fixtures in `fixtures/diff/`, for real change patterns.
-- [CONTRIBUTING.md](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.11.0/CONTRIBUTING.md), for code style and PR expectations.
+- [CONTRIBUTING.md](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.0/CONTRIBUTING.md), for code style and PR expectations.
 
 Stuck? Try [Debugging and troubleshooting](debugging.md), or open an issue on [GitHub](https://github.com/Syntax-Syllogism/flow-delta/issues).

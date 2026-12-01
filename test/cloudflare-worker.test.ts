@@ -53,6 +53,16 @@ test("Cloudflare Worker returns 404 for missing objects", async () => {
   assert.equal(response.status, 404);
 });
 
+test("Cloudflare Worker returns 503 without reading R2 when signing is unconfigured", async () => {
+  for (const secret of [undefined, ""]) {
+    const response = await worker.fetch(new Request("https://worker.example/private.html"), {
+      ARTIFACT_HMAC_KEY: secret,
+      BUCKET: { get: async () => assert.fail("Unconfigured Worker must not read R2") },
+    });
+    assert.equal(response.status, 503);
+  }
+});
+
 function envWithObject(body: string) {
   return {
     ARTIFACT_HMAC_KEY: "secret",

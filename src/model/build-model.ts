@@ -1,9 +1,10 @@
-import type { ParsedFlow, Transition } from "../parser/flow_parser.ts";
+import { ERROR_MESSAGES, type ParsedFlow, type Transition } from "../parser/flow_parser.ts";
 import type * as flowTypes from "../parser/flow_types.ts";
 import type { GraphEdge, GraphModel, GraphNode, NodeType } from "./graph-model.ts";
 
 const EDGE_KEYS = new Set([
   "connector",
+  "connectors",
   "faultConnector",
   "defaultConnector",
   "nextValueConnector",
@@ -62,7 +63,7 @@ export function buildModel(parsed: ParsedFlow): GraphModel {
     .filter((node): node is GraphNode => Boolean(node))
     .sort((a, b) => a.id.localeCompare(b.id));
 
-  const edges = addImplicitEndTransitions(parsed.transitions ?? [], parsed.start?.name)
+  const edges = addImplicitEndTransitions(collectTransitions(parsed), parsed.start?.name)
     .map(toEdge)
     .sort((a, b) => a.id.localeCompare(b.id));
 
@@ -79,7 +80,70 @@ export function emptyModel(flowName = "(unknown)", label = "(unknown)"): GraphMo
   return { flowName, label, nodes: [], edges: [] };
 }
 
-function addImplicitEndTransitions(transitions: Transition[], startNodeId?: string): Transition[] {
+interface ModelTransition extends Transition {
+  branch?: string;
+}
+
+interface ConnectorBranch {
+  name?: string;
+  label?: string;
+  pathType?: string;
+  eventType?: string;
+  connector?: flowTypes.FlowConnector;
+}
+
+interface NodeConnectors {
+  connector?: flowTypes.FlowConnector | flowTypes.FlowConnector[];
+  connectors?: flowTypes.FlowConnector[];
+  faultConnector?: flowTypes.FlowConnector;
+  defaultConnector?: flowTypes.FlowConnector;
+  defaultConnectorLabel?: string;
+  nextValueConnector?: flowTypes.FlowConnector;
+  noMoreValuesConnector?: flowTypes.FlowConnector;
+  rules?: ConnectorBranch[];
+  scheduledPaths?: ConnectorBranch[];
+  waitEvents?: ConnectorBranch | ConnectorBranch[];
+}
+
+function items<T>(value: T | T[] | undefined): T[] {
+  return value === undefined ? [] : Array.isArray(value) ? value : [value];
+}
+
+function collectTransitions(parsed: ParsedFlow): ModelTransition[] {
+  if (!parsed.start || !parsed.nameToNode) return parsed.transitions ?? [];
+  const transitions: ModelTransition[] = [];
+  const pending = new Set([parsed.start.name]);
+
+  for (const from of pending) {
+    if (from === "END") continue;
+    const raw = parsed.nameToNode.get(from);
+    if (!raw) throw new Error(ERROR_MESSAGES.couldNotFindConnectedNode(from));
+    const node: NodeConnectors = raw as NodeConnectors;
+    function connect(connector?: flowTypes.FlowConnector, label?: string, fault = false, branch?: string) {
+      if (!connector?.targetReference) return;
+      const to = connector.targetReference;
+      transitions.push({ from, to, fault, label, branch });
+      pending.add(to);
+    }
+
+    for (const connector of [...items(node.connector), ...items(node.connectors)]) connect(connector);
+    connect(node.faultConnector, "Fault", true);
+    connect(node.defaultConnector, node.defaultConnectorLabel);
+    connect(node.nextValueConnector, "for each");
+    connect(node.noMoreValuesConnector, "after all");
+    for (const rule of items(node.rules)) connect(rule.connector, rule.label);
+    items(node.scheduledPaths).forEach((path, index) =>
+      connect(path.connector, path.pathType, false, `scheduled:${path.name ?? index}`),
+    );
+    items(node.waitEvents).forEach((event, index) =>
+      connect(event.connector, event.label ?? event.eventType, false, `wait:${event.name ?? index}`),
+    );
+  }
+
+  return transitions;
+}
+
+function addImplicitEndTransitions(transitions: ModelTransition[], startNodeId?: string): ModelTransition[] {
   const reachableNodeIds = new Set([
     ...(startNodeId ? [startNodeId] : []),
     ...transitions.flatMap((transition) => [transition.from, transition.to]),
@@ -122,10 +186,10 @@ function toNode(node: flowTypes.FlowNode | undefined, type: NodeType): GraphNode
   };
 }
 
-function toEdge(transition: Transition): GraphEdge {
+function toEdge(transition: ModelTransition): GraphEdge {
   const label = transition.label;
   return {
-    id: `${transition.from}->${transition.to}#${transition.fault ? "fault" : "normal"}#${label ?? ""}`,
+    id: `${transition.from}->${transition.to}#${transition.fault ? "fault" : "normal"}#${label ?? ""}${transition.branch ? `#${transition.branch}` : ""}`,
     source: transition.from,
     target: transition.to,
     kind: transition.fault ? "fault" : "normal",

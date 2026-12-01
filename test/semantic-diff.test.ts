@@ -109,9 +109,6 @@ test("diffModel classifies added, deleted, modified, and edge rewires", async ()
   const connector = assignment.connector;
   assert.ok(connector);
   connector.targetReference = "Add_No_Tag_Definition_Found_Error";
-  rewireFlow.transitions = rewireFlow.transitions?.map((transition) =>
-    transition.from === "Populate_Tag" ? { ...transition, to: "Add_No_Tag_Definition_Found_Error" } : transition,
-  );
 
   const baseDiff = diffModel(buildModel(original), buildModel(structuredClone(original)));
   assert.equal(baseDiff.summary.modifiedNodes, 0);
@@ -123,7 +120,8 @@ test("diffModel classifies added, deleted, modified, and edge rewires", async ()
 
   const rewiredDiff = diffModel(buildModel(original), buildModel(rewireFlow));
   assert.equal(rewiredDiff.summary.addedEdges, 1);
-  assert.equal(rewiredDiff.summary.removedEdges, 1);
+  assert.ok(rewiredDiff.edges.some((edge) => edge.source === "Populate_Tag" && edge.status === "deleted"));
+  assert.ok(rewiredDiff.edges.some((edge) => edge.source === "Insert_Tag" && edge.status === "deleted"));
   assert.equal(rewiredDiff.nodes.find((node) => node.id === "Populate_Tag")?.status, "unchanged");
 
   const added = diffModel(
@@ -267,23 +265,9 @@ test("renderHtml emits a self-contained document with node ids and status classe
   assert.match(html, /class="node unchanged type-/);
   assert.match(html, /class="legend"/);
   assert.match(html, /@media \(prefers-color-scheme: dark\)/);
-  assert.match(html, /:root\[data-theme="dark"\]/);
-  assert.match(
-    html,
-    /@media \(prefers-color-scheme: dark\) \{ :root:not\(\[data-theme="light"\]\) \{ --surface-subtle:#172033; --node-text:#f8fafc;[^}]*--canvas-start:#0f172a;/,
-  );
-  assert.match(
-    html,
-    /panel-resizer:hover::before, \.panel-resizer\.dragging::before \{ background: var\(--focus\); width: 3px; \}/,
-  );
-  assert.match(html, /function applyView\(mode\)/);
-  assert.match(html, /function applyTheme\(theme\)/);
-  assert.match(html, /function round\(value\)/);
-  assert.match(html, /function measureVisibleBounds\(nodes, edges\)/);
-  assert.match(html, /function fitViewBoxRect\(bounds\)/);
-  assert.match(html, /const DATA = /);
-  assert.match(html, /if \(event\.target\.closest\("\.node"\)\) return;/);
-  assert.ok(!html.includes("activeView"));
+  assert.match(html, /:root\[data-theme=(?:"dark"|dark)\]/);
+  assert.match(html, /\.panel-resizer\.dragging::before/);
+  assert.match(html, /<script type="application\/json" id="flow-artifact-data">/);
   assert.match(html, /id="panel-resizer"/);
   assert.match(html, /id="panel-toggle"/);
   assert.match(html, /id="panel-reopen"/);
@@ -375,7 +359,7 @@ test("renderHtml emits a flow-level banner for deactivation changes only", async
   assert.match(html, /id="flow-tab" class="flow-tab deactivated"/);
   assert.match(html, /Deactivated \(Active -> Draft\)/);
   assert.match(html, /Api Version/);
-  assert.match(html, /flow-change-value \{ min-width: 0; max-height: 180px; overflow: auto; \}/);
+  assert.match(html, /\.flow-change-value \{\s+min-width: 0;\s+max-height: 180px;\s+overflow: auto;\s+\}/);
   assert.match(html, /val del/);
   assert.match(html, /val ins/);
   assert.ok(!html.includes("http://"));
@@ -415,18 +399,20 @@ test("renderHtml closes the flow popover when a node is selected, not just on ge
 
   const html = renderHtml(await layoutDiff(diffModel(before, after)));
 
-  // Node clicks call event.stopPropagation(), so they never reach the
-  // document-level "outside click" listener that closes the flow popover.
-  // The node click handler must close it directly instead.
-  assert.match(html, /function closeFlowPopover\(\)/);
-  assert.match(
-    html,
-    /node\.addEventListener\("click", \(event\) => \{\s*event\.stopPropagation\(\);\s*closeFlowPopover\(\);\s*selectNode\(node\.dataset\.nodeId\);/,
-  );
-  // event.target !== flowTab is unreachable: any click on the tab or its
-  // children is already stopped by the tab's own handler before it can
-  // bubble to document, so that branch must not be reintroduced.
-  assert.doesNotMatch(html, /event\.target !== flowTab/);
+  const dom = await renderDom(html);
+  try {
+    const tab = dom.document.getElementById("flow-tab") as HTMLButtonElement;
+    const popover = dom.document.getElementById("flow-popover") as HTMLElement;
+    tab.click();
+    assert.equal(popover.hidden, false);
+    const node = dom.document.querySelector(".node");
+    assert.ok(node);
+    node.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+    assert.equal(popover.hidden, true);
+    assert.equal(tab.getAttribute("aria-expanded"), "false");
+  } finally {
+    dom.close();
+  }
 });
 
 test("section schemas name high-impact node property groups", () => {
@@ -1625,7 +1611,7 @@ async function diffFixture(name: string) {
 }
 
 function extractData(html: string) {
-  const match = html.match(/const DATA = (.*?);\n    const svg =/s);
+  const match = html.match(/<script type="application\/json" id="flow-artifact-data">(.*?)<\/script>/s);
   assert.ok(match, "expected embedded DATA payload");
   return JSON.parse(match[1]);
 }
@@ -1752,3 +1738,28 @@ function git(repoDir: string, args: string[]): string {
     },
   }).trim();
 }
+
+test("diffs wait events, record and stage faults, downstream links, and same-type scheduled paths", async () => {
+  const diff = await diffFixture("complete_connectors");
+  function hasEdge(source: string, target: string, kind: string, status: string) {
+    return diff.edges.some(
+      (edge) => edge.source === source && edge.target === target && edge.kind === kind && edge.status === status,
+    );
+  }
+  for (const [source, kind] of [
+    ["Wait", "normal"],
+    ["Stage", "fault"],
+    ["Create", "fault"],
+    ["Get", "fault"],
+  ]) {
+    assert.ok(hasEdge(source, "Handler_A", kind, "deleted"), source);
+    assert.ok(hasEdge(source, "Handler_B", kind, "added"), source);
+  }
+  assert.ok(hasEdge("Handler_A", "Finish_A", "normal", "deleted"));
+  assert.ok(hasEdge("Handler_B", "Finish_B", "normal", "added"));
+  const scheduled = diff.edges.filter(({ id }) => id.includes("#scheduled:"));
+  assert.equal(new Set(scheduled.map(({ id }) => id)).size, 3);
+  assert.ok(scheduled.some(({ id, status }) => id.endsWith(":First_Schedule") && status === "unchanged"));
+  assert.ok(scheduled.some(({ id, status }) => id.endsWith(":Second_Schedule") && status === "deleted"));
+  assert.ok(scheduled.some(({ id, status }) => id.endsWith(":Second_Schedule") && status === "added"));
+});
