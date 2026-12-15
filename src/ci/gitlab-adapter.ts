@@ -1,3 +1,4 @@
+import { agentsUsage } from "../util/agents-install.ts";
 import { parseArgs } from "node:util";
 import { versionLine } from "../util/version.ts";
 import { findStickyNote, type ReporterProduct, normalizePath, type ReportNote } from "./report-core.ts";
@@ -92,6 +93,7 @@ export async function runReporter<T extends { stem: string }>(
       console.log(`Usage:
   ${bin} --in <${product.inputDir}> [--api-url <url>] [--project-id <id>] [--mr-iid <iid>]
     [--project-url <url>] [--job-id <id>] [--token <token>] [--commit-sha <sha>] [--marker <marker>]
+  ${agentsUsage(bin)}
   ${bin} --version`);
       return;
     }

@@ -1105,3 +1105,9 @@ function geometrySlots(geometry: TemplateGeometry): string[] {
 function countOccurrences(value: string, needle: string): number {
   return value.split(needle).length - 1;
 }
+
+test("FlexiPage setup help works without comparison input", async (t) => {
+  const log = t.mock.method(console, "log", () => {});
+  await flexiPageCliMain(["agents", "install", "--help"]);
+  assert.match(String(log.mock.calls[0].arguments[0]), /Usage: flexipage-delta agents install/);
+});

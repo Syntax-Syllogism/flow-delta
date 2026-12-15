@@ -1,3 +1,4 @@
+import { dispatchAgents } from "../util/agents-install.ts";
 import { isMainModule } from "../util/is-main-module.ts";
 import { flowReporter } from "./report-core.ts";
 import { runReporter, upsertComment as upsertPlatformComment, type GitLabReporterEnv } from "./gitlab-adapter.ts";
@@ -13,7 +14,7 @@ export function upsertComment(env: GitLabReporterEnv, body: string, fetchImpl: t
 }
 
 export function main(argv = process.argv.slice(2)): Promise<void> {
-  return runReporter(flowReporter, argv);
+  return dispatchAgents("flow-delta-gitlab", argv) ?? runReporter(flowReporter, argv);
 }
 
 if (isMainModule(import.meta.url)) void main();

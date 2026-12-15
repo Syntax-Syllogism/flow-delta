@@ -143,6 +143,10 @@ npx flow-delta --version      # flow-delta 0.11.0
 
 All six binaries in the package support both flags: `flow-delta`, `flexipage-delta`, `flow-delta-gitlab`, `flow-delta-github`, `flexipage-delta-gitlab`, and `flexipage-delta-github`. `--version` is checked before any other argument is parsed, so it doesn't read inputs or write output, even when other flags are present. An unknown option exits with code 1 and an error message instead of a stack trace.
 
+## Agent setup (`agents install`)
+
+Each of the six binaries has an `agents install` subcommand. Run it from the project's directory, which is the target; see [Install project guidance](agents.md#install-project-guidance) for the options and prerequisites. It writes a managed block to that project's `AGENTS.md` and copies the matching usage skill for the selected agent. It does not run a comparison, read inputs, or post a CI comment. `agents install --help` prints its options: `--agent <id>` and `--yes`.
+
 ## Output
 
 For each flow, the output directory gets:

@@ -1,3 +1,4 @@
+import { agentsUsage, dispatchAgents } from "./util/agents-install.ts";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -19,12 +20,15 @@ const CLI_USAGE = `Usage:
   flow-delta --as-built --file <flow.flow-meta.xml> [--out dir] [--json] [--format md|json]
   flow-delta --as-built --org <alias> --flow <Name> [--flow-version <n>] [--out dir] [--json] [--format md|json]
   flow-delta --as-built --repo <path> --at <ref> --path <glob> [--out dir] [--json] [--format md|json]
+  ${agentsUsage("flow-delta")}
   flow-delta --version
 
 Explain a Flow with --as-built and --format md.
 `;
 
 export async function main(argv = process.argv.slice(2), sfRunner?: SfRunner): Promise<void> {
+  const setup = dispatchAgents("flow-delta", argv);
+  if (setup) return setup;
   if (argv.includes("--version")) {
     console.log(versionLine("flow-delta"));
     return;

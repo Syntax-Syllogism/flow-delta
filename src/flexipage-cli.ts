@@ -1,3 +1,4 @@
+import { agentsUsage, dispatchAgents } from "./util/agents-install.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -29,9 +30,12 @@ type ParsedOptions = FlexiPageCliOptions & { "changed-only"?: boolean };
 const CLI_USAGE = `Usage:
   flexipage-delta --old <old.flexipage-meta.xml> --new <new.flexipage-meta.xml> [--out dir] [--json]
   flexipage-delta --from <ref> --to <ref> --repo <path> [--path <glob>] [--changed-only] [--out dir] [--json]
+  ${agentsUsage("flexipage-delta")}
   flexipage-delta --version`;
 
 export async function main(argv = process.argv.slice(2)): Promise<void> {
+  const setup = dispatchAgents("flexipage-delta", argv);
+  if (setup) return setup;
   if (argv.includes("--version")) {
     console.log(versionLine("flexipage-delta"));
     return;

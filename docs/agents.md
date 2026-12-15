@@ -7,6 +7,41 @@ description: Compact stdout output, explain outlines, exit codes, and output con
 
 Use `--format md` for reports you want to read and `--format json` for data you want to parse. Leave off `--out` and `--json` for stdout-only reports.
 
+## Install project guidance
+
+From the project directory, run the setup command for each executable you use.
+
+```bash
+flow-delta agents install --agent codex --yes
+flexipage-delta agents install --agent codex --yes
+flow-delta-github agents install --agent codex --yes
+flow-delta-gitlab agents install --agent codex --yes
+flexipage-delta-github agents install --agent codex --yes
+flexipage-delta-gitlab agents install --agent codex --yes
+```
+
+To target a different project, change into its directory first. Omit `--agent`
+to use the skills CLI's agent selection, or choose an ID such as `codex` or
+`claude-code`. Omit `--yes` for the skills CLI's normal confirmation prompts.
+Setup uses Node.js 24 or newer and `npx` from npm. Install or reinstall Node.js
+with npm if `npx` is missing from PATH. On the first run, npx may need registry
+access to fetch the installer.
+
+Setup copies the skill shipped with your installed package into the selected
+agent's project skills directory. Codex discovers it at
+`.agents/skills/<executable>/SKILL.md`. After the skill install succeeds, setup
+adds or refreshes one managed block per executable in the local `AGENTS.md`.
+It preserves surrounding instructions and leaves the skills lockfile and
+`.gitignore` alone. Rerun after upgrading the package or after correcting a
+reported failure. If the skill succeeded and writing `AGENTS.md` failed, the
+copied skill is already available.
+
+The installer pins `skills@1.11.0` in `src/util/agents-install.ts`. When bumping
+the pin, verify that the version supports `--project --copy --no-lockfile
+--no-gitignore` and check its completion and cancellation output. Pack the npm
+package and test a fresh install and rerun from a disposable project.
+See the [skills CLI command reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md).
+
 ## Quick reference
 
 | Task                       | Command                                                                                                             |

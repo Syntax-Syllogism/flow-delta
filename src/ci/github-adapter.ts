@@ -1,3 +1,4 @@
+import { agentsUsage } from "../util/agents-install.ts";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { versionLine } from "../util/version.ts";
@@ -96,6 +97,7 @@ export async function runReporter<T extends { stem: string }>(
   ${bin} --in <${product.inputDir}> [--api-url <url>] [--repo <owner/repo>] [--pr <number>]
     [--server-url <url>] [--run-id <id>] [--token <token>] [--commit-sha <sha>]
     [--artifact-urls <manifest.json>] [--marker <marker>]
+  ${agentsUsage(bin)}
   ${bin} --version`);
       return;
     }

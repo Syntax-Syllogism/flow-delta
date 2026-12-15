@@ -80,6 +80,13 @@ When changes are reverted, the CI reporters update the existing sticky comment w
 
 ## For agents
 
+Run `flow-delta agents install --agent codex --yes` from your project directory
+to add usage guidance to `AGENTS.md` and copy the bundled skill. The same
+`agents install` command is available on `flexipage-delta` and all four CI
+reporters. Change into another project's directory to target it. Setup requires
+`npx` from npm and uses the skills CLI's agent selection and confirmation prompts
+when you omit `--agent` and `--yes`.
+
 Use one input mode per command. Conflicting mode flags exit with code `1`. Git comparisons warn when a pattern matches neither ref.
 
 Use `--format md` for a readable report or `--format json` for structured output. Both print to stdout without writing report files by default.

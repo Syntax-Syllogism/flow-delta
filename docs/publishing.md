@@ -11,7 +11,7 @@ The npm version lifecycle synchronizes the GitHub Actions example's caret pin wi
 
 ## Build
 
-`npm run build` runs [`scripts/build.mjs`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.0/scripts/build.mjs), which bundles the six CLI and reporter entrypoints:
+`npm run build` runs [`scripts/build.mjs`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.1/scripts/build.mjs), which bundles the six CLI and reporter entrypoints:
 
 - `dist/cli.js`
 - `dist/gitlab-report.js`
@@ -27,6 +27,7 @@ Each file gets a Node shebang and is marked executable. Runtime dependencies sta
 The manifest publishes:
 
 - `dist/`
+- `skills/` (the per-executable usage skills that `agents install` copies)
 - `NOTICE`
 - `LICENSE`
 - `LICENSE-APACHE`
@@ -54,7 +55,7 @@ npm test
 npm pack --json
 ```
 
-`npm run typecheck` also runs in repository CI and in `prepublishOnly`, ahead of the build and tests. The packed tarball should contain the six `dist` entrypoints and the license files above.
+`npm run typecheck` also runs in repository CI and in `prepublishOnly`, ahead of the build and tests. The packed tarball should contain the six `dist` entrypoints, the `skills/` directory, and the license files above.
 
 The release CLI updates the pinned source links in these docs to the new release tag as part of the release commit.
 

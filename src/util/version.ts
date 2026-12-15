@@ -3,10 +3,10 @@ import { dirname, join, parse } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const packageName = "@syntax-syllogism/flow-delta";
-let cachedVersion: string | undefined;
+let cachedPackage: { directory: string; version: string } | undefined;
 
-export function packageVersion(): string {
-  if (cachedVersion) return cachedVersion;
+function installedPackage(): { directory: string; version: string } {
+  if (cachedPackage) return cachedPackage;
 
   let directory = dirname(fileURLToPath(import.meta.url));
   const root = parse(directory).root;
@@ -17,8 +17,8 @@ export function packageVersion(): string {
         version?: string;
       };
       if (manifest.name === packageName && manifest.version) {
-        cachedVersion = manifest.version;
-        return cachedVersion;
+        cachedPackage = { directory, version: manifest.version };
+        return cachedPackage;
       }
     } catch {
       // Keep walking until the package manifest is found.
@@ -29,6 +29,14 @@ export function packageVersion(): string {
     directory = parent;
   }
   throw new Error(`Could not find package.json for ${packageName}`);
+}
+
+export function packageDirectory(): string {
+  return installedPackage().directory;
+}
+
+export function packageVersion(): string {
+  return installedPackage().version;
 }
 
 export function versionLine(bin: string): string {

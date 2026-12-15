@@ -18,7 +18,7 @@ New to the project? Read these three in order:
 ## Using FlowDelta
 
 - [CLI usage](cli.md): file, git, Salesforce org, and as-built modes, with all options and output formats.
-- [Using FlowDelta from an agent](agents.md) covers compact reports, explain outlines, and exit codes.
+- [Using FlowDelta from an agent](agents.md) covers `agents install` setup, compact reports, explain outlines, and exit codes.
 - [Shared metadata and Git IO](metadata-io.md): how both CLIs read local files and Git history.
 - [CI integration](ci.md): GitLab and GitHub pipelines, MR and PR comments, and viewing artifacts in private repos.
 - [FlexiPageDelta](flexipage.md): semantic diffs and wireframes for Lightning pages.
@@ -51,7 +51,7 @@ New to the project? Read these three in order:
 → [CLI usage](cli.md#as-built-mode-render-one-current-flow), then [Rendering](render.md#as-built-snapshots)
 
 **Set up CI reporting in GitLab or GitHub**
-→ [CI integration](ci.md), plus [examples/gitlab-ci.yml](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.0/examples/gitlab-ci.yml) or [examples/github-actions.yml](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.0/examples/github-actions.yml)
+→ [CI integration](ci.md), plus [examples/gitlab-ci.yml](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.1/examples/gitlab-ci.yml) or [examples/github-actions.yml](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.1/examples/github-actions.yml)
 
 **Work out why a diff looks wrong**
 → [Debugging and troubleshooting](debugging.md), then [Data model reference](data-model.md)
@@ -98,12 +98,12 @@ New to the project? Read these three in order:
 ## Conventions
 
 - File paths are relative to the project root, for example `src/cli.ts`.
-- Code examples use `npm` and `npm run` scripts. See [package.json](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.0/package.json).
+- Code examples use `npm` and `npm run` scripts. See [package.json](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.1/package.json).
 - Terminal examples use bash. On Windows, use PowerShell or Git Bash.
 - Links to source assume you have the repo cloned and open.
 
 ## Contributing and license
 
-See [CONTRIBUTING.md](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.0/CONTRIBUTING.md) for code style, PR expectations, and workflow.
+See [CONTRIBUTING.md](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.1/CONTRIBUTING.md) for code style, PR expectations, and workflow.
 
-FlowDelta's code is MIT. The vendored parser is Apache-2.0. See [LICENSE](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.0/LICENSE) and [LICENSE-APACHE](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.0/LICENSE-APACHE).
+FlowDelta's code is MIT. The vendored parser is Apache-2.0. See [LICENSE](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.1/LICENSE) and [LICENSE-APACHE](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.1/LICENSE-APACHE).

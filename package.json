@@ -1,6 +1,6 @@
 {
   "name": "@syntax-syllogism/flow-delta",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "type": "module",
   "description": "Semantic visual diff for Salesforce Flows",
   "license": "MIT",
@@ -67,6 +67,7 @@
   },
   "files": [
     "dist",
+    "skills",
     "examples",
     "scripts/r2-publish.mjs",
     "NOTICE",

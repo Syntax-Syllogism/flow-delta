@@ -187,3 +187,15 @@ function jsonResponse(body: unknown, status = 200): Response {
     },
   });
 }
+
+test("Gitlab reporters expose setup help before attempting to post a comment", async (t) => {
+  const log = t.mock.method(console, "log", () => {});
+  const fetch = t.mock.method(globalThis, "fetch", () => {
+    throw new Error("Setup help must not call the Gitlab API");
+  });
+  await main(["agents", "install", "--help"]);
+  await flexiMain(["agents", "install", "--help"]);
+  assert.match(String(log.mock.calls[0].arguments[0]), /Usage: flow-delta-gitlab agents install/);
+  assert.match(String(log.mock.calls[1].arguments[0]), /Usage: flexipage-delta-gitlab agents install/);
+  assert.equal(fetch.mock.callCount(), 0);
+});

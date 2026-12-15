@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-15
+
+### Added
+
+- Added an `agents install` command to the flow-delta and flexipage-delta CLIs that installs AGENTS.md guidance and bundled agent skills into a project
+
 ## [0.12.0] - 2026-12-01
 
 ### Changed
