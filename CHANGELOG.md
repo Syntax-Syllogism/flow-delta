@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-16
+
+### Added
+
+- Publish FlowDelta renders as GitHub pull request artifacts
+
+### Changed
+
+- Copy bundled skills directly during `agents install` and confirm before replacing modified skills unless `--yes` is set
+- Use `FLOW_DELTA_OUT_DIR` and `FLEXIPAGE_DELTA_OUT_DIR` for their respective CI reporters, with `FLOW_LENS_OUT_DIR` as a fallback for Flow reporters
+- Install the pinned FlowDelta package once in the GitLab example and synchronize its version range alongside the GitHub example
+
+### Fixed
+
+- Match files at the base level of Git metadata globs containing `**/`
+- Skip malformed and other-product diff files in CI reporters with a warning that names the file
+
 ## [0.12.1] - 2026-12-15
 
 ### Added

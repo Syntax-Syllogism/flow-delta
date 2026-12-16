@@ -8,14 +8,13 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, type TestContext } from "node:test";
 import { main as previewComment } from "../scripts/preview-comment.ts";
@@ -201,74 +200,42 @@ function setupProject(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "flow delta setup "));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   const project = join(root, "sample project");
-  const tools = join(root, "fake tools");
+  const home = join(root, "home");
   mkdirSync(project);
-  mkdirSync(tools);
-  const fake = `
-const fs = require("node:fs");
-const path = require("node:path");
-const args = process.argv.slice(2);
-const agents = "AGENTS.md";
-fs.appendFileSync("npx.jsonl", JSON.stringify({ cwd: process.cwd(), args }) + "\\n");
-if (process.env.TEST_SKILLS === "fail") process.exit(7);
-if (process.env.TEST_SKILLS === "cancel") {
-  console.log("Installation cancelled");
-  process.exit(0);
-}
-const skill = args[args.indexOf("--skill") + 1];
-if (process.env.TEST_SKILLS === "skipped") {
-  console.log("Done!");
-  process.exit(0);
-}
-const target = path.join(".agents", "skills", skill);
-fs.mkdirSync(target, { recursive: true });
-fs.copyFileSync(path.join(args[3], "SKILL.md"), path.join(target, "SKILL.md"));
-if (process.env.TEST_SKILLS === "edit") fs.appendFileSync(agents, "\\r\\nEdited during install.\\r\\n");
-if (process.env.TEST_SKILLS === "block-write") fs.mkdirSync(agents);
-console.log(skill + " (copied)");
-console.log("Done!");
-`;
-  if (process.platform === "win32") {
-    const npm = join(tools, "node_modules", "npm", "bin");
-    mkdirSync(npm, { recursive: true });
-    writeFileSync(join(tools, "npx.cmd"), "@exit /b 99\r\n");
-    writeFileSync(join(npm, "npx-cli.js"), fake);
-  } else {
-    writeFileSync(join(tools, "npx"), `#!/usr/bin/env node\n${fake}`, { mode: 0o755 });
-  }
+  mkdirSync(home);
   const agents = join(project, "AGENTS.md");
   const installed = join(project, ".agents", "skills");
-  const log = join(project, "npx.jsonl");
   const manifest = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as { bin: Record<string, string> };
-  const env = {
-    PATH: [tools, dirname(process.execPath)].join(delimiter),
-    SystemRoot: process.env.SystemRoot,
-  };
   return {
     project,
+    home,
     agents,
     installed,
-    log,
     bins: Object.keys(manifest.bin),
-    run(bin: string, args: string[], scenario?: string, missingNpx = false) {
+    run(bin: string, args: string[]) {
       return spawnSync(process.execPath, [join(repoRoot, manifest.bin[bin]), ...args], {
         cwd: project,
         encoding: "utf8",
-        env: { ...env, PATH: missingNpx ? "" : env.PATH, TEST_SKILLS: scenario },
+        env: {
+          PATH: "",
+          HOME: home,
+          USERPROFILE: home,
+          SystemRoot: process.env.SystemRoot,
+        },
       });
     },
   };
 }
 
-test("packaged entry points install and refresh their own skill without runtime credentials", (t) => {
+test("packaged entry points install and refresh their own skill without runtime credentials or npm", (t) => {
   const build = spawnSync(process.execPath, ["scripts/build.mjs"], { cwd: repoRoot, encoding: "utf8" });
   assert.equal(build.status, 0, build.stderr);
-  const { project, agents, installed, log, bins: names, run } = setupProject(t);
+  const { project, agents, installed, bins: names, run } = setupProject(t);
   for (const bin of names) {
-    const help = run(bin, ["--help"], undefined, true);
+    const help = run(bin, ["--help"]);
     assert.equal(help.status, 0, help.stderr);
     assert.ok(help.stdout.includes(`${bin} agents install`));
-    const setupHelp = run(bin, ["agents", "install", "--help"], undefined, true);
+    const setupHelp = run(bin, ["agents", "install", "--help"]);
     assert.equal(setupHelp.status, 0, setupHelp.stderr);
     assert.match(setupHelp.stdout, /current project/);
   }
@@ -279,45 +246,21 @@ test("packaged entry points install and refresh their own skill without runtime 
       assert.equal(result.status, 0, result.stderr);
       assert.equal(result.stderr, "");
     }
-    const source = realpathSync(join(repoRoot, "skills", bin));
     const skill = readFileSync(join(installed, bin, "SKILL.md"), "utf8");
     assert.ok(skill.startsWith(`---\nname: ${bin}\ndescription: `));
-    assert.equal(skill, readFileSync(join(source, "SKILL.md"), "utf8"));
+    assert.equal(skill, readFileSync(join(repoRoot, "skills", bin, "SKILL.md"), "utf8"));
     assert.equal(readFileSync(agents, "utf8").split(`<!-- ${bin}:agents:start -->`).length, 2);
-    const calls = readFileSync(log, "utf8")
-      .trimEnd()
-      .split("\n")
-      .slice(-2)
-      .map((line) => JSON.parse(line));
-    for (const { cwd, args } of calls) {
-      assert.equal(realpathSync(cwd), realpathSync(project));
-      assert.deepEqual(args, [
-        "--yes",
-        "skills@1.11.0",
-        "add",
-        source,
-        "--skill",
-        bin,
-        "--project",
-        "--copy",
-        "--no-lockfile",
-        "--no-gitignore",
-        "--agent",
-        "codex",
-        "--yes",
-      ]);
-    }
   }
   assert.deepEqual(readdirSync(installed).sort(), names.sort());
-  assert.deepEqual(readdirSync(project).sort(), [".agents", "AGENTS.md", "npx.jsonl"]);
+  assert.deepEqual(readdirSync(project).sort(), [".agents", "AGENTS.md"]);
 });
 
-test("agent setup validates instructions and preserves CRLF, mode and edits during installation", (t) => {
-  const { agents, log, run } = setupProject(t);
+test("agent setup validates instructions and preserves CRLF and mode", (t) => {
+  const { agents, installed, run } = setupProject(t);
   const bin = "flow-delta";
   const start = "<!-- flow-delta:agents:start -->";
   const end = "<!-- flow-delta:agents:end -->";
-  const args = ["agents", "install"];
+  const args = ["agents", "install", "--agent", "codex", "--yes"];
   for (const invalid of [
     start,
     `${end}\n${start}\n`,
@@ -331,72 +274,78 @@ test("agent setup validates instructions and preserves CRLF, mode and edits duri
     assert.match(result.stderr, /markers|UTF-8/);
     assert.deepEqual(readFileSync(agents), Buffer.from(invalid));
   }
-  const invalidAgent = run(bin, [...args, "--agent="]);
-  assert.equal(invalidAgent.status, 1);
-  assert.match(invalidAgent.stderr, /agent ID/);
-  assert.equal(existsSync(log), false);
+  for (const agent of ["", "unknown-agent"]) {
+    const invalidAgent = run(bin, ["agents", "install", `--agent=${agent}`, "--yes"]);
+    assert.equal(invalidAgent.status, 1);
+    assert.match(invalidAgent.stderr, /agent ID/);
+  }
+  assert.equal(existsSync(installed), false);
 
   rmSync(agents);
   writeFileSync(agents, `\uFEFF# My project\r\n\r\n${start}\r\nOld content\r\n${end}\r\n\r\nKeep this.\r\n`, {
     mode: 0o640,
   });
   const mode = statSync(agents).mode;
-  const result = run(bin, args, "edit");
+  const result = run(bin, args);
   assert.equal(result.status, 0, result.stderr);
   const content = readFileSync(agents, "utf8");
   assert.ok(content.startsWith(`\uFEFF# My project\r\n\r\n${start}\r\n### flow-delta`));
-  assert.ok(content.endsWith(`${end}\r\n\r\nKeep this.\r\n\r\nEdited during install.\r\n`));
+  assert.ok(content.endsWith(`${end}\r\n\r\nKeep this.\r\n`));
   assert.doesNotMatch(content, /(?<!\r)\n|Old content/);
   assert.equal(statSync(agents).mode, mode);
-  assert.deepEqual(JSON.parse(readFileSync(log, "utf8")).args.slice(4), [
-    "--skill",
-    bin,
-    "--project",
-    "--copy",
-    "--no-lockfile",
-    "--no-gitignore",
-  ]);
 });
 
-test("agent setup reports missing npx, cancellation, child failure and a write failure, then retries", (t) => {
-  const { agents, installed, run } = setupProject(t);
+test("agent setup uses the selected project directory and requires approval to replace a modified skill", (t) => {
+  const { project, home, agents, installed, run } = setupProject(t);
   const bin = "flow-delta";
-  const args = ["agents", "install", "--agent", "codex", "--yes"];
-  const missing = run(bin, args, undefined, true);
-  assert.equal(missing.status, 1);
-  assert.match(missing.stderr, /Install Node\.js with npm/);
-  for (const [scenario, message] of [
-    ["fail", /code 7/],
-    ["cancel", /cancelled/],
-    ["skipped", /did not confirm completion/],
-  ] as const) {
-    const result = run(bin, args, scenario);
-    assert.equal(result.status, 1, result.stdout);
-    assert.match(result.stderr, message);
-    assert.equal(existsSync(agents), false);
-  }
-  const partial = run(bin, args, "block-write");
-  assert.equal(partial.status, 1);
-  assert.match(partial.stderr, /skill installed successfully/);
-  assert.ok(existsSync(join(installed, bin, "SKILL.md")));
-  rmSync(agents, { recursive: true });
-  writeFileSync(agents, "# Existing project\n");
-  const retry = run(bin, args);
-  assert.equal(retry.status, 0, retry.stderr);
-  assert.ok(readFileSync(agents, "utf8").startsWith("# Existing project\n\n<!-- flow-delta:agents:start -->"));
-  assert.deepEqual(readdirSync(installed), [bin]);
+  const args = ["agents", "install", "--agent", "claude-code"];
+  const directory = join(project, ".claude", "skills", bin);
+  const skill = join(directory, "SKILL.md");
+  mkdirSync(skill, { recursive: true });
+  const blocked = run(bin, [...args, "-y"]);
+  assert.equal(blocked.status, 1);
+  assert.match(blocked.stderr, /regular file/);
+  assert.equal(existsSync(agents), false);
+
+  rmSync(skill, { recursive: true });
+  writeFileSync(skill, "Local edits\n");
+  writeFileSync(join(directory, "notes.md"), "Local notes\n");
+  const unconfirmed = run(bin, args);
+  assert.equal(unconfirmed.status, 1);
+  assert.match(unconfirmed.stderr, /confirmation.*--yes/);
+  assert.equal(readFileSync(skill, "utf8"), "Local edits\n");
+  assert.equal(existsSync(agents), false);
+
+  const forced = run(bin, [...args, "-y"]);
+  assert.equal(forced.status, 0, forced.stderr);
+  assert.equal(readFileSync(skill, "utf8"), readFileSync(join(repoRoot, "skills", bin, "SKILL.md"), "utf8"));
+  assert.equal(readFileSync(join(directory, "notes.md"), "utf8"), "Local notes\n");
+  assert.match(readFileSync(agents, "utf8"), /^<!-- flow-delta:agents:start -->/);
+  assert.equal(existsSync(installed), false);
+  assert.deepEqual(readdirSync(home), []);
+});
+
+test("agent setup can target a detected agent and the shared project skills directory", (t) => {
+  const { project, home, installed, run } = setupProject(t);
+  mkdirSync(join(home, ".claude"));
+  const result = run("flow-delta", ["agents", "install", "-y"]);
+  assert.equal(result.status, 0, result.stderr);
+  const expected = readFileSync(join(repoRoot, "skills", "flow-delta", "SKILL.md"), "utf8");
+  assert.equal(readFileSync(join(installed, "flow-delta", "SKILL.md"), "utf8"), expected);
+  assert.equal(readFileSync(join(project, ".claude", "skills", "flow-delta", "SKILL.md"), "utf8"), expected);
+  assert.deepEqual(readdirSync(join(home, ".claude")), []);
 });
 
 test("agent setup preserves symlinked instructions", { skip: process.platform === "win32" }, (t) => {
-  const { project, agents, log, run } = setupProject(t);
+  const { project, agents, installed, run } = setupProject(t);
   const target = join(project, "existing.md");
   writeFileSync(target, "# Existing project\n");
   symlinkSync(target, agents);
-  const result = run("flow-delta", ["agents", "install"]);
+  const result = run("flow-delta", ["agents", "install", "--yes"]);
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stderr, /regular file/);
   assert.equal(readFileSync(target, "utf8"), "# Existing project\n");
-  assert.equal(existsSync(log), false);
+  assert.equal(existsSync(installed), false);
 });
 
 test("Flow CLI rejects flags belonging to other input modes before creating output", (t) => {

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -8,9 +8,14 @@ import assert from "node:assert/strict";
 import {
   buildComment,
   findStickyNote,
+  flexiPageReporter,
+  flowReporter,
   isZeroSummary,
   loadArtifactUrls,
+  readFlexiPageResults,
+  readResults,
   resolveArtifactUrl,
+  resolveInputDir,
   type FlowResult,
 } from "../src/ci/report-core.ts";
 
@@ -262,3 +267,94 @@ function linkBin(target: string, linkPath: string): void {
     "utf8",
   );
 }
+
+test("reporters skip invalid and other-product diffs in shared output", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "flow-delta-mixed-report-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const warning = t.mock.method(console, "warn", () => {});
+  const flow = {
+    flowName: "Flow",
+    summary: {
+      addedNodes: 1,
+      removedNodes: 0,
+      modifiedNodes: 0,
+      addedEdges: 0,
+      removedEdges: 0,
+      changedFlowAttributes: 0,
+    },
+  };
+  const page = {
+    pageName: "Page",
+    summary: {
+      addedComponents: 0,
+      removedComponents: 0,
+      modifiedComponents: 0,
+      addedRegions: 0,
+      removedRegions: 0,
+      modifiedRegions: 0,
+      changedPageAttributes: 1,
+    },
+  };
+  for (const [file, value] of Object.entries({
+    flow,
+    page,
+    "flow-noop": { ...flow, summary: { ...flow.summary, addedNodes: 0 } },
+    "page-noop": { ...page, summary: { ...page.summary, changedPageAttributes: 0 } },
+    "wrong-summary": { flowName: "Flow", summary: page.summary },
+    "invalid-count": { ...flow, summary: { ...flow.summary, addedNodes: "1" } },
+    "missing-summary": { pageName: "Broken" },
+    "invalid-name": { ...page, pageName: 7 },
+    "null-document": null,
+  })) {
+    writeFileSync(join(directory, `${file}.diff.json`), JSON.stringify(value));
+  }
+  writeFileSync(join(directory, "bad-json.diff.json"), "{");
+
+  assert.deepEqual(
+    readResults(directory).map(({ stem, flowName }) => [stem, flowName]),
+    [["flow", "Flow"]],
+  );
+  const flowWarnings = warning.mock.calls.map(({ arguments: [message] }) => String(message));
+  for (const file of ["page", "wrong-summary", "invalid-count", "null-document", "bad-json"]) {
+    assert.ok(
+      flowWarnings.some((message) => message.includes(join(directory, `${file}.diff.json`))),
+      file,
+    );
+  }
+  assert.ok(flowWarnings.every((message) => !message.includes("flow-noop.diff.json")));
+
+  warning.mock.resetCalls();
+  assert.deepEqual(
+    readFlexiPageResults(directory).map(({ stem, pageName }) => [stem, pageName]),
+    [["page", "Page"]],
+  );
+  const pageWarnings = warning.mock.calls.map(({ arguments: [message] }) => String(message));
+  for (const file of ["flow", "missing-summary", "invalid-name", "null-document", "bad-json"]) {
+    assert.ok(
+      pageWarnings.some((message) => message.includes(join(directory, `${file}.diff.json`))),
+      file,
+    );
+  }
+  assert.ok(pageWarnings.every((message) => !message.includes("page-noop.diff.json")));
+});
+
+test("reporters resolve explicit input, product overrides, Flow legacy override, then defaults", () => {
+  const env = {
+    FLOW_DELTA_OUT_DIR: "flow-product",
+    FLEXIPAGE_DELTA_OUT_DIR: "page-product",
+    FLOW_LENS_OUT_DIR: "legacy",
+  };
+  assert.equal(resolveInputDir(flowReporter, "explicit", env), "explicit");
+  assert.equal(resolveInputDir(flexiPageReporter, "explicit", env), "explicit");
+  assert.equal(resolveInputDir(flowReporter, undefined, env), "flow-product");
+  assert.equal(resolveInputDir(flexiPageReporter, undefined, env), "page-product");
+  assert.equal(
+    resolveInputDir(flowReporter, undefined, { FLEXIPAGE_DELTA_OUT_DIR: "page", FLOW_LENS_OUT_DIR: "legacy" }),
+    "legacy",
+  );
+  assert.equal(resolveInputDir(flowReporter, undefined, { FLEXIPAGE_DELTA_OUT_DIR: "page" }), "./flow-delta-out");
+  assert.equal(
+    resolveInputDir(flexiPageReporter, undefined, { FLOW_DELTA_OUT_DIR: "flow", FLOW_LENS_OUT_DIR: "legacy" }),
+    "./flexipage-delta-out",
+  );
+});

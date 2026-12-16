@@ -81,6 +81,8 @@ The choice is stored in the browser only, in `localStorage` under `flow-delta-th
 
 `src/render/shell.ts` is the shared artifact shell. It owns the theme bootstrap, theme buttons, persistence, and the common filter and panel chrome for both FlowDelta and FlexiPageDelta. Each renderer supplies only its canvas content, product-specific styles, panel content, and client behavior.
 
+GitHub's pull request artifact preview copies the HTML but drops the `<html>` attributes and marks inserted `<script>` tags inert. The shell marks its scripts with `data-fd`, and a hidden `<img onerror>` recreates those scripts and sets `data-mode` and `data-view` on the root element. It runs only when the normal script did not (`window.__fdRan`). If GitHub changes this behavior, the diagram can still display without its controls. When you change the shell's script tags or `shell-head.ts`, check the artifact in GitHub's PR preview as well as in a browser.
+
 ## Layout strategy
 
 `src/render/layout.ts` bakes three ELK layouts at CLI time:

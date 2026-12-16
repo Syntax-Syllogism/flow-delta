@@ -1,30 +1,32 @@
-import { spawn } from "node:child_process";
 import {
   chmodSync,
+  mkdirSync,
   existsSync,
   lstatSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { delimiter, join, resolve } from "node:path";
-import { parseArgs, stripVTControlCharacters } from "node:util";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
+import { parseArgs } from "node:util";
+import { agentSkillPaths, detectedAgents, isAstrBotProject, sharedSkillsDir } from "./agent-skill-paths.ts";
 import { packageDirectory } from "./version.ts";
 
-const skillsPackage = "skills@1.11.0";
 const instructions = {
   "flow-delta":
     "Compare Salesforce Flows with `--old/--new`, Git refs, or org versions. Use `--format md` for reading, `--format json` for compact JSON, and `--as-built --format md` to explain one version. For CI reporters, write artifacts with `--json`.",
   "flexipage-delta":
     "Compare Lightning page metadata with `--old/--new` or `--from/--to/--repo`. Review the generated HTML, or use `--json` to also write structured diffs for automation and CI.",
   "flow-delta-github":
-    "Feed `flow-delta --json` artifacts to `flow-delta-github --in flow-delta-out` in GitHub Actions. Supply a PR number and a token with pull request write permission.",
+    "Feed `flow-delta --json` artifacts to `flow-delta-github --in flow-delta-out` in GitHub Actions. Supply a PR number and a token with pull request write permission. HTML publishes to the PR Artifacts tab automatically. Keep uploading the output directory for workflow-run downloads.",
   "flow-delta-gitlab":
     "Feed `flow-delta --json` artifacts to `flow-delta-gitlab --in flow-delta-out` in a GitLab merge request job. Supply `FlowDelta_GITLAB_TOKEN` with API access.",
   "flexipage-delta-github":
-    "Feed `flexipage-delta --json` artifacts to `flexipage-delta-github --in flexipage-delta-out` in GitHub Actions. Supply a PR number and a token with pull request write permission.",
+    "Feed `flexipage-delta --json` artifacts to `flexipage-delta-github --in flexipage-delta-out` in GitHub Actions. Supply a PR number and a token with pull request write permission. HTML publishes to the PR Artifacts tab automatically. Keep uploading the output directory for workflow-run downloads.",
   "flexipage-delta-gitlab":
     "Feed `flexipage-delta --json` artifacts to `flexipage-delta-gitlab --in flexipage-delta-out` in a GitLab merge request job. Supply `FlowDelta_GITLAB_TOKEN` with API access.",
 } as const;
@@ -61,22 +63,22 @@ async function installAgents(bin: Bin, argv: string[]): Promise<void> {
       printHelp(bin);
       return;
     }
-    if (values.agent !== undefined && !/^[a-z0-9][a-z0-9-]*$/.test(values.agent)) {
-      throw new Error("--agent requires an agent ID such as codex or claude-code.");
+    if (values.agent !== undefined && !agentSkillPaths.has(values.agent)) {
+      throw new Error("--agent requires a supported agent ID such as codex or claude-code.");
     }
 
     const project = process.cwd();
     const agentsPath = join(project, "AGENTS.md");
     const before = readInstructions(agentsPath);
     const prepared = renderInstructions(before, bin);
-    const skill = join(packageDirectory(), "skills", bin);
-    if (!existsSync(join(skill, "SKILL.md"))) throw new Error(`Bundled ${bin} skill is missing. Reinstall FlowDelta.`);
-    await runSkills(project, skill, bin, values.agent, values.yes);
+    const skill = join(packageDirectory(), "skills", bin, "SKILL.md");
+    if (!existsSync(skill)) throw new Error(`Bundled ${bin} skill is missing. Reinstall FlowDelta.`);
+    await installSkill(project, bin, readFileSync(skill, "utf8"), values.agent, values.yes);
     skillInstalled = true;
 
     const current = readInstructions(agentsPath);
     const updated = current?.content === before?.content ? prepared : renderInstructions(current, bin);
-    if (updated !== current?.content) replaceInstructions(project, agentsPath, current, updated);
+    if (updated !== current?.content) replaceFile(agentsPath, current, updated);
     console.log(`Installed ${bin} skill and updated ${agentsPath}.`);
   } catch (error) {
     const state = skillInstalled ? "The skill installed successfully." : "Skill installation did not complete.";
@@ -92,8 +94,8 @@ function printHelp(bin: Bin): void {
 
 Add a managed block to AGENTS.md and copy the bundled skill into the current project.
 Run from another project's directory to target it.
-  --agent <id>  Select a skills CLI agent such as codex or claude-code
-  --yes, -y     Skip skills CLI confirmation prompts`);
+  --agent <id>  Select an agent such as codex or claude-code
+  --yes, -y     Skip confirmation, including for replacing a modified skill`);
 }
 
 type InstructionsFile = { content: string; mode: number; ino: number; dev: number };
@@ -144,15 +146,10 @@ function renderInstructions(file: InstructionsFile | undefined, bin: Bin): strin
   return content.slice(0, startAt) + block + content.slice(endAt + end.length);
 }
 
-function replaceInstructions(
-  project: string,
-  path: string,
-  current: InstructionsFile | undefined,
-  content: string,
-): void {
-  const temporary = mkdtempSync(join(project, ".agents-install-"));
+function replaceFile(path: string, current: InstructionsFile | undefined, content: string): void {
+  const temporary = mkdtempSync(join(dirname(path), ".agents-install-"));
   try {
-    const file = join(temporary, "AGENTS.md");
+    const file = join(temporary, "replacement");
     writeFileSync(file, content, "utf8");
     if (current) chmodSync(file, current.mode & 0o7777);
     const latest = readInstructions(path);
@@ -162,7 +159,7 @@ function replaceInstructions(
       latest?.ino !== current?.ino ||
       latest?.dev !== current?.dev
     ) {
-      throw new Error("AGENTS.md changed while setup was writing it.");
+      throw new Error(`${path} changed while setup was writing it.`);
     }
     renameSync(file, path);
   } finally {
@@ -170,65 +167,93 @@ function replaceInstructions(
   }
 }
 
-async function runSkills(project: string, source: string, bin: Bin, agent?: string, yes?: boolean): Promise<void> {
-  const missing = "Could not find npx. Install Node.js with npm and make npx available on PATH.";
-  let command = "npx";
-  const args = [
-    "--yes",
-    skillsPackage,
-    "add",
-    source,
-    "--skill",
-    bin,
-    "--project",
-    "--copy",
-    "--no-lockfile",
-    "--no-gitignore",
-  ];
-  if (agent) args.push("--agent", agent);
-  if (yes) args.push("--yes");
-  if (process.platform === "win32") {
-    // npm's npx.cmd requires cmd.exe. Run its JS entry point directly so paths
-    // and flags are passed as arguments, including paths with cmd metacharacters.
-    const path = Object.entries(process.env).find(([key]) => key.toLowerCase() === "path")?.[1] ?? "";
-    const directories = path
-      .split(delimiter)
-      .filter(Boolean)
-      .map((dir) => resolve(dir.replace(/^"|"$/g, "")));
-    command = "";
-    for (const dir of directories) {
-      const executable = join(dir, "npx.exe");
-      const script = join(dir, "node_modules", "npm", "bin", "npx-cli.js");
-      if (existsSync(executable)) {
-        command = executable;
-        break;
-      }
-      if (existsSync(join(dir, "npx.cmd")) && existsSync(script)) {
-        command = process.execPath;
-        args.unshift(script);
-        break;
+async function installSkill(project: string, bin: Bin, content: string, agent?: string, yes = false): Promise<void> {
+  if (!yes && !process.stdin.isTTY) {
+    throw new Error("Skill installation requires confirmation. Pass --yes to run without a terminal.");
+  }
+
+  const terminal = yes ? undefined : createInterface({ input: process.stdin, output: process.stdout });
+  const lines = terminal?.[Symbol.asyncIterator]();
+  async function ask(message: string): Promise<string> {
+    process.stdout.write(message);
+    const answer = await lines?.next();
+    if (!answer || answer.done) throw new Error("Skill installation was cancelled.");
+    return answer.value.trim();
+  }
+
+  try {
+    let directories: string[];
+    if (agent) {
+      directories = [agentSkillPaths.get(agent)!];
+    } else {
+      const detected = detectedAgents(project);
+      if (
+        detected.includes("eve") &&
+        (yes || /^y(?:es)?$/i.test(await ask("Install for the detected Eve project? [y/N] ")))
+      ) {
+        directories = ["agent/skills"];
+      } else if (yes || (detected.length === 1 && detected[0] !== "eve")) {
+        const automatic = detected.length ? detected : [...agentSkillPaths.keys()];
+        directories = [
+          sharedSkillsDir,
+          ...automatic.flatMap((id) => {
+            const directory = agentSkillPaths.get(id)!;
+            const root = directory.split("/")[0];
+            const useDirectory =
+              id === "astrbot" ? isAstrBotProject(project) : id === "claude-code" || existsSync(join(project, root));
+            return useDirectory ? [directory] : [];
+          }),
+        ];
+      } else {
+        const defaults = detected.filter((id) => id !== "eve").join(",") || "universal";
+        const choices = [...agentSkillPaths.keys()]
+          .filter((id) => id !== "eve")
+          .sort()
+          .join(", ");
+        const selection = await ask(`Available agents: ${choices}\nChoose comma-separated agent IDs [${defaults}]: `);
+        directories = (selection || defaults).split(",").map((id) => {
+          const directory = agentSkillPaths.get(id.trim());
+          if (!directory) throw new Error(`Unsupported agent ID: ${id.trim()}`);
+          return directory;
+        });
+        if (detected.length) directories.push(sharedSkillsDir);
       }
     }
-    if (!command) throw new Error(missing);
+
+    if (!yes && directories.includes("agent/skills")) {
+      const subagentRoot = join(project, "agent", "subagents");
+      const subagents = existsSync(subagentRoot)
+        ? readdirSync(subagentRoot, { withFileTypes: true })
+            .filter((entry) => entry.isDirectory())
+            .map((entry) => entry.name)
+            .sort()
+        : [];
+      if (subagents.length) {
+        const selected = await ask(`Choose Eve subagent (${subagents.join(", ")}) or press Enter for the root agent: `);
+        if (selected) {
+          if (!subagents.includes(selected)) throw new Error(`Unknown Eve subagent: ${selected}`);
+          directories = [`agent/subagents/${selected}/skills`];
+        }
+      }
+    }
+
+    const targets = [...new Set(directories)].map((directory) => {
+      const path = join(project, directory, bin, "SKILL.md");
+      return { path, current: readInstructions(path) };
+    });
+    if (!yes) {
+      const destinations = targets.map(
+        ({ path, current }) => `  ${path}${current && current.content !== content ? " (replace existing file)" : ""}`,
+      );
+      const answer = await ask(`Install bundled skill at:\n${destinations.join("\n")}\nProceed? [y/N] `);
+      if (!/^y(?:es)?$/i.test(answer)) throw new Error("Skill installation was cancelled.");
+    }
+    for (const { path, current } of targets) {
+      if (current?.content === content) continue;
+      mkdirSync(dirname(path), { recursive: true });
+      replaceFile(path, current, content);
+    }
+  } finally {
+    terminal?.close();
   }
-  const child = spawn(command, args, { cwd: project, stdio: ["inherit", "pipe", "inherit"] });
-  let output = "";
-  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-    process.stdout.write(chunk);
-    output += chunk;
-  });
-  const result = await new Promise<{ status: number | null; signal: NodeJS.Signals | null }>((done, reject) => {
-    child.once("error", (error: NodeJS.ErrnoException) => reject(error.code === "ENOENT" ? new Error(missing) : error));
-    child.once("close", (status, signal) => done({ status, signal }));
-  });
-  const summary = stripVTControlCharacters(output);
-  // The pinned CLI exits zero when an interactive installation is declined.
-  if (summary.includes("Installation cancelled")) {
-    throw new Error("Skills installation was cancelled.");
-  }
-  if (result.signal) throw new Error(`Skills installer was interrupted by ${result.signal}.`);
-  if (result.status !== 0)
-    throw new Error(`Skills installer exited with code ${result.status}. Check its output above.`);
-  if (!summary.includes(`${bin} (copied)`) || !summary.includes("Done!"))
-    throw new Error("Skills installer did not confirm completion. Check its output above.");
 }

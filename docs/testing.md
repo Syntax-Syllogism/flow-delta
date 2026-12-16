@@ -9,7 +9,7 @@ Tests use the Node built-in runner (`node:test` and `node:assert/strict`), run t
 
 ```bash
 npm run typecheck    # source, DOM-harness tests, and Cloudflare worker example
-npm test            # parser suite + semantic diff / render / CLI + CI reporter coverage
+npm test            # every test/*.test.ts file (parser, semantic diff / render / CLI, CI reporters, packaging)
 npm run test:parser # parser regression suite only
 npm run test:org    # offline Salesforce org-mode runner, picker, and error coverage
 ```
@@ -31,10 +31,12 @@ The exit code is the gate. It runs before build and tests in `prepublishOnly`, a
 - `test/metadata-io.test.ts`: the shared metadata and Git IO contract. Literal and supported glob matching, separator normalization, union and changed-only discovery, deterministic paths, and Git error handling.
 - `test/report-core.test.ts`: the reporting core shared by both products and both CI platforms (`buildComment`, the vocabulary-driven builder, `isZeroSummary`, `findStickyNote`). Also the package, bin, and build smoke checks for all six published binaries.
 - `test/gitlab-report.test.ts`: GitLab reporting. The artifact-URL scheme and the sticky-note `upsertComment` behavior (list, then PUT or POST).
+- `test/github-pr-artifacts.test.ts`: GitHub PR artifact publishing. The artifacts API request body and naming, head-SHA resolution, 429 retry, skip and stop rules for failed uploads, skipping missing HTML with no API calls, and the artifact URL returned for each file.
 - `test/github-report.test.ts`: GitHub reporting. The artifact-URL scheme, the issue-comments `upsertComment` behavior (list, then PATCH or POST, no `/user` call), and `main()` orchestration (PR-number resolution from `GITHUB_EVENT_PATH` or `--pr`, no-op paths, attribute-only diffs). See [ci.md](ci.md) for the reporting flows themselves.
 - `test/compact-format.test.ts`: the `--format md|json` output for comparisons and as-built snapshots, including the stdout-only contract, the `flow-delta/compact@1` schema, and the as-built `--file`, `--org`, and `--repo` forms through `main()`.
 - `test/outline.test.ts`: the as-built execution outline (`--as-built --format md`). It compares goldens in `test/goldens/outline/` and checks decisions, loops, fault paths, cycles, missing starts, and unreachable elements.
-- `test/cli-flags.test.ts`: the `--version` and unknown-option behavior of all six published binaries. Each prints `<bin> <package version>` and creates no output directory, and unknown options don't throw. See [cli.md](cli.md#help-and-version).
+- `test/cli-flags.test.ts`: the `--version` and unknown-option behavior of all six published binaries. Each prints `<bin> <package version>` and creates no output directory, and unknown options don't throw. See [cli.md](cli.md#help-and-version). Also `agents install` from packaged entry points, with no npm on `PATH`: native skill copies, managed `AGENTS.md` blocks (including CRLF, BOM, mode, and symlink preservation), the confirmation rules for replacing a modified skill, and `--agent` target selection. See [agents.md](agents.md).
+- `test/sync-example-version.test.ts`: the release version sync, which must update the single `^major.minor` FlowDelta pin in both `examples/github-actions.yml` and `examples/gitlab-ci.yml`.
 - `test/smoke-common.test.ts`: the shared smoke-harness helpers used by both the GitLab and GitHub smoke scripts (for example `renameFlowMetadata` and `stageAndCommit`).
 - `test/smoke-github.test.ts`: the GitHub smoke entrypoint and generated workflow, including both Flow and FlexiPage diff and report pipelines.
 - `docs-site/test/docs-site.test.mjs`: the documentation site's own suite, run by `npm test` in `docs-site/` (and by its `npm run build`). It covers `llms.txt`, README as the site index, rewritten links, and pinned source URLs. See [docs-site.md](docs-site.md).

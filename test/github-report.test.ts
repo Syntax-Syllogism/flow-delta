@@ -139,11 +139,12 @@ test("sample GitHub workflow pins a package version that ships every binary it c
   }
 });
 
-test("main() resolves the PR number from GITHUB_EVENT_PATH and posts a comment", async () => {
+test("main() resolves the PR number and head SHA from GITHUB_EVENT_PATH and publishes before commenting", async () => {
   const inputDir = writeFixtureDir({
     "flow.diff.json": diffFixture({ addedNodes: 1 }),
   });
-  const eventPath = writeEventFile({ pull_request: { number: 42 } });
+  writeFileSync(join(inputDir, "flow.html"), "<h1>Flow</h1>");
+  const eventPath = writeEventFile({ pull_request: { number: 42, head: { sha: "event-head" } } });
   const requests: Array<{ url: string; method: string }> = [];
 
   await withEnv(
@@ -154,14 +155,26 @@ test("main() resolves the PR number from GITHUB_EVENT_PATH and posts a comment",
       GITHUB_TOKEN: "secret",
       GITHUB_SERVER_URL: "https://github.com",
       GITHUB_API_URL: "https://api.github.com",
+      GITHUB_SHA: "merge-sha",
     },
     () =>
       withFetch(
         async (input, init = {}) => {
           requests.push({ url: String(input), method: init.method ?? "GET" });
+          if (init.method === "PUT") {
+            assert.deepEqual(JSON.parse(String(init.body)), {
+              type: "embedded_html",
+              body: "<h1>Flow</h1>",
+              commit_oid: "event-head",
+            });
+            return jsonResponse({ number: 1 }, 201);
+          }
           if (String(input).includes("/comments?")) {
             return jsonResponse([]);
           }
+          const { body } = JSON.parse(String(init.body));
+          assert.match(body, /\[View\]\(https:\/\/github.com\/acme\/flow-lens\/pull\/42\/artifacts\/1\)/);
+          assert.match(body, /Commit: `merge-s`/);
           return jsonResponse({ id: 1 });
         },
         () => runMain(["--in", inputDir]),
@@ -169,39 +182,55 @@ test("main() resolves the PR number from GITHUB_EVENT_PATH and posts a comment",
   );
 
   assert.deepEqual(requests, [
+    { url: "https://api.github.com/repos/acme/flow-lens/pulls/42/artifacts/FlowDelta%20flow.html", method: "PUT" },
     { url: "https://api.github.com/repos/acme/flow-lens/issues/42/comments?per_page=100&page=1", method: "GET" },
     { url: "https://api.github.com/repos/acme/flow-lens/issues/42/comments", method: "POST" },
   ]);
 });
 
-test("main() resolves the PR number from --pr when there is no event payload", async () => {
-  const inputDir = writeFixtureDir({
-    "flow.diff.json": diffFixture({ addedNodes: 1 }),
+for (const eventNumber of [undefined, 42]) {
+  test(`main() looks up the head for --pr when the event number is ${eventNumber}`, async () => {
+    const inputDir = writeFixtureDir({
+      "flow.diff.json": diffFixture({ addedNodes: 1 }),
+    });
+    writeFileSync(join(inputDir, "flow.html"), "<h1>Flow</h1>");
+    const requests: Array<{ url: string }> = [];
+
+    await withEnv(
+      {
+        GITHUB_EVENT_PATH:
+          eventNumber === undefined
+            ? undefined
+            : writeEventFile({ pull_request: { number: eventNumber, head: { sha: "other-head" } } }),
+        GITHUB_REPOSITORY: "acme/flow-lens",
+        GITHUB_RUN_ID: "9",
+        GITHUB_TOKEN: "secret",
+      },
+      () =>
+        withFetch(
+          async (input, init) => {
+            requests.push({ url: String(input) });
+            if (String(input).endsWith("/pulls/7")) {
+              return jsonResponse({ head: { sha: "target-head" } });
+            }
+            if (init?.method === "PUT") {
+              assert.equal(JSON.parse(String(init.body)).commit_oid, "target-head");
+              return jsonResponse({ number: 1 });
+            }
+            if (String(input).includes("/comments?")) {
+              return jsonResponse([]);
+            }
+            return jsonResponse({ id: 1 });
+          },
+          () => runMain(["--in", inputDir, "--pr", "7"]),
+        ),
+    );
+
+    assert.ok(requests.some((request) => request.url.includes("/issues/7/comments")));
+    assert.match(requests[0].url, /\/pulls\/7$/);
+    assert.match(requests[1].url, /\/pulls\/7\/artifacts\//);
   });
-  const requests: Array<{ url: string }> = [];
-
-  await withEnv(
-    {
-      GITHUB_EVENT_PATH: undefined,
-      GITHUB_REPOSITORY: "acme/flow-lens",
-      GITHUB_RUN_ID: "9",
-      GITHUB_TOKEN: "secret",
-    },
-    () =>
-      withFetch(
-        async (input) => {
-          requests.push({ url: String(input) });
-          if (String(input).includes("/comments?")) {
-            return jsonResponse([]);
-          }
-          return jsonResponse({ id: 1 });
-        },
-        () => runMain(["--in", inputDir, "--pr", "7"]),
-      ),
-  );
-
-  assert.ok(requests.some((request) => request.url.includes("/issues/7/comments")));
-});
+}
 
 test("main() no-ops when no PR number can be resolved", async () => {
   const inputDir = writeFixtureDir({
@@ -294,7 +323,7 @@ test("main() posts a comment for an attribute-only diff (no node/edge changes)",
   const inputDir = writeFixtureDir({
     "flow.diff.json": diffFixture({ changedFlowAttributes: 1 }, [{ path: "status", before: "Active", after: "Draft" }]),
   });
-  const eventPath = writeEventFile({ pull_request: { number: 42 } });
+  const eventPath = writeEventFile({ pull_request: { number: 42, head: { sha: "event-head" } } });
   const requests: Array<{ url: string; method: string; body?: string }> = [];
 
   await withEnv(
@@ -326,42 +355,158 @@ test("main() posts a comment for an attribute-only diff (no node/edge changes)",
   assert.match(JSON.parse(posted?.body ?? "{}").body, /\+0 \/ −0 \/ ~1 \| \[View\]/);
 });
 
-test("main() links a provided artifact URL manifest entry when available", async () => {
-  const inputDir = writeFixtureDir({
-    "flow.diff.json": diffFixture({ addedNodes: 1 }),
-  });
-  const urlsPath = join(inputDir, "urls.json");
-  writeFileSync(urlsPath, JSON.stringify({ "flow.html": "https://worker.example/flow.html" }), "utf8");
-  const eventPath = writeEventFile({ pull_request: { number: 42 } });
-  const requests: Array<{ method: string; body?: string }> = [];
-
-  await withEnv(
-    {
-      GITHUB_EVENT_PATH: eventPath,
-      GITHUB_REPOSITORY: "acme/flow-lens",
-      GITHUB_RUN_ID: "9",
-      GITHUB_TOKEN: "secret",
-    },
-    () =>
-      withFetch(
-        async (_input, init = {}) => {
-          requests.push({
-            method: init.method ?? "GET",
-            body: typeof init.body === "string" ? init.body : undefined,
-          });
-          if ((init.method ?? "GET") === "GET") {
+for (const [product, run] of [
+  ["FlowDelta", main],
+  ["FlexiPageDelta", flexiMain],
+] as const) {
+  for (const [manifest, published] of [
+    [true, true],
+    [true, false],
+    [false, true],
+    [false, false],
+  ] as const) {
+    test(`${product} comment links (manifest: ${manifest}, published: ${published})`, async (t) => {
+      const flow = product === "FlowDelta";
+      const inputDir = writeFixtureDir({
+        "same.diff.json": flow
+          ? diffFixture({ addedNodes: 1 })
+          : {
+              pageName: "Test Page",
+              summary: {
+                addedComponents: 1,
+                removedComponents: 0,
+                modifiedComponents: 0,
+                addedRegions: 0,
+                removedRegions: 0,
+                modifiedRegions: 0,
+                changedPageAttributes: 0,
+              },
+            },
+      });
+      const hostUrl = "https://worker.example/same.html";
+      const runUrl = "https://github.com/acme/flow-lens/actions/runs/9";
+      const prUrl = "https://github.com/acme/flow-lens/pull/42/artifacts/3";
+      const urlsPath = join(inputDir, "urls.json");
+      writeFileSync(urlsPath, JSON.stringify(manifest ? { "same.html": hostUrl } : {}));
+      writeFileSync(join(inputDir, "same.html"), "<h1>Diff</h1>");
+      const eventPath = writeEventFile({ pull_request: { number: 42, head: { sha: "event-head" } } });
+      const warn = t.mock.method(console, "error", () => {});
+      let comment: string | undefined;
+      const methods: string[] = [];
+      await withEnv({ GITHUB_EVENT_PATH: eventPath }, () =>
+        withFetch(
+          async (url, init) => {
+            methods.push(init?.method ?? "GET");
+            if (init?.method === "PUT") {
+              assert.ok(String(url).endsWith(`/artifacts/${product}%20same.html`));
+              return published ? jsonResponse({ number: 3 }, 201) : jsonResponse({ message: "No access" }, 403);
+            }
+            if (init?.method === "POST") {
+              comment = JSON.parse(String(init.body)).body;
+              return jsonResponse({ id: 1 });
+            }
             return jsonResponse([]);
-          }
-          return jsonResponse({ id: 1 });
-        },
-        () => runMain(["--in", inputDir, "--artifact-urls", urlsPath]),
-      ),
-  );
+          },
+          () =>
+            runMain(
+              [
+                "--in",
+                inputDir,
+                "--artifact-urls",
+                urlsPath,
+                "--repo",
+                "acme/flow-lens",
+                "--run-id",
+                "9",
+                "--token",
+                "secret",
+                "--server-url",
+                "https://github.com",
+                "--api-url",
+                "https://api.github.com",
+                "--commit-sha",
+                "123456789",
+              ],
+              run,
+            ),
+        ),
+      );
 
-  const posted = requests.find((request) => request.method === "POST");
-  assert.ok(posted);
-  assert.match(JSON.parse(posted.body ?? "{}").body, /https:\/\/worker\.example\/flow\.html/);
-  assert.doesNotMatch(JSON.parse(posted.body ?? "{}").body, /actions\/runs\/9/);
+      const viewUrl = manifest ? hostUrl : published ? prUrl : runUrl;
+      const links = `[View](${viewUrl})${manifest && published ? ` · [PR artifact](${prUrl})` : ""}`;
+      const columns = flow
+        ? "| Flow | Nodes (+/-/~) | Edges (+/-) | Flow Attributes (+/-/~) | Diff |"
+        : "| Page | Components (+/–/~) | Regions (+/–/~) | Page Attributes (+/-/~) | Diff |";
+      const row = flow ? "| Test Flow | +1 / −0 / ~0 | +0 / −0" : "| Test Page | +1 / −0 / ~0 | +0 / −0 / ~0";
+      assert.deepEqual(methods, ["PUT", "GET", "POST"]);
+      assert.equal(warn.mock.callCount(), published ? 0 : 1);
+      assert.equal(
+        comment,
+        [
+          `<!-- ${product}:report -->`,
+          "",
+          `## 🔍 ${product} — 1 ${flow ? "flow" : "page"} changed`,
+          "",
+          columns,
+          "| --- | ---: | ---: | ---: | --- |",
+          `${row} | +0 / −0 / ~0 | ${links} |`,
+          "",
+          "Commit: \`1234567\`",
+          ...(published && !manifest
+            ? ["", `Can't open a diff? [Download the renders from the workflow run](${runUrl}).`]
+            : []),
+        ].join("\n"),
+      );
+    });
+  }
+}
+
+test("a rejected Flow artifact leaves the other links and the sticky comment intact", async (t) => {
+  const inputDir = writeFixtureDir(
+    Object.fromEntries(
+      ["first", "second", "third"].map((stem) => [
+        `${stem}.diff.json`,
+        { ...diffFixture({ addedNodes: 1 }), flowName: stem },
+      ]),
+    ),
+  );
+  for (const stem of ["first", "second", "third"]) writeFileSync(join(inputDir, `${stem}.html`), stem);
+  const eventPath = writeEventFile({ pull_request: { number: 42, head: { sha: "event-head" } } });
+  const warn = t.mock.method(console, "error", () => {});
+  let comment = "";
+  await withEnv({ GITHUB_EVENT_PATH: eventPath }, () =>
+    withFetch(
+      async (url, init) => {
+        if (init?.method === "PUT") {
+          if (String(url).endsWith("second.html")) return jsonResponse({ message: "Too large" }, 422);
+          return jsonResponse({ number: String(url).endsWith("first.html") ? 1 : 3 }, 201);
+        }
+        if (init?.method === "PATCH") {
+          comment = JSON.parse(String(init.body)).body;
+          return jsonResponse({ id: 1 });
+        }
+        return jsonResponse([{ id: 1, body: "<!-- FlowDelta:report -->" }]);
+      },
+      () =>
+        runMain([
+          "--in",
+          inputDir,
+          "--repo",
+          "acme/flow-lens",
+          "--run-id",
+          "9",
+          "--token",
+          "secret",
+          "--server-url",
+          "https://github.com",
+        ]),
+    ),
+  );
+  assert.match(comment, /\| first \| .*\/pull\/42\/artifacts\/1\)/);
+  assert.match(comment, /\| second \| .*\/actions\/runs\/9\)/);
+  assert.match(comment, /\| third \| .*\/pull\/42\/artifacts\/3\)/);
+  assert.match(comment, /Download the renders from the workflow run/);
+  assert.equal(warn.mock.callCount(), 1);
 });
 
 function writeFixtureDir(files: Record<string, unknown>): string {
@@ -382,7 +527,7 @@ function diffFixture(
     changedFlowAttributes: number;
   }>,
   flowChanges?: Array<{ path: string; before: unknown; after: unknown }>,
-): unknown {
+) {
   return {
     flowName: "Test Flow",
     summary: {
@@ -433,11 +578,11 @@ async function withEnv(overrides: Record<string, string | undefined>, fn: () => 
   }
 }
 
-async function runMain(args: string[]): Promise<void> {
+async function runMain(args: string[], run = main): Promise<void> {
   const previousExitCode = process.exitCode;
   process.exitCode = undefined;
   try {
-    await main(args);
+    await run(args);
     assert.notEqual(process.exitCode, 1, "main() reported a reporter error");
   } finally {
     process.exitCode = previousExitCode;

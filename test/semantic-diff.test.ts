@@ -580,6 +580,37 @@ test("renderHtml clears the detail panel when a filter hides every node", async 
   }
 });
 
+test("the PR artifact bootstrap restores Flow mode and activates the filters", async () => {
+  const html = renderHtml(await layoutDiff(await diffFixture("noop_save")));
+  const normal = await renderDom(html);
+  try {
+    const scripts = Array.from(normal.document.querySelectorAll("script[data-fd]"));
+    assert.equal(scripts.length, 2);
+    assert.equal(normal.document.querySelector("#flow-artifact-data")?.hasAttribute("data-fd"), false);
+    assert.match(scripts[0].textContent ?? "", /^window\.__fdRan=1;/);
+    const image = normal.document.querySelector('img[onerror][src="data:,"]');
+    assert.ok(image);
+    image.dispatchEvent(new normal.window.Event("error"));
+    // Replacing either script would run it again and remove its data-fd marker.
+    assert.equal(normal.document.querySelectorAll("script[data-fd]").length, 2);
+    assert.deepEqual(normal.errors, []);
+  } finally {
+    normal.close();
+  }
+
+  const preview = await renderDom(html, {}, "pr-preview");
+  try {
+    assert.equal(preview.document.documentElement.dataset.mode, "diff");
+    assert.equal(preview.document.documentElement.dataset.view, "outline");
+    const changes = preview.document.querySelector('[data-view-mode="changes"]') as HTMLButtonElement;
+    changes.click();
+    assert.equal(preview.document.getElementById("panel-title")?.textContent, "No visible nodes");
+    assert.deepEqual(preview.errors, []);
+  } finally {
+    preview.close();
+  }
+});
+
 test("renderHtml activates an initially unselected node from the keyboard", async () => {
   const html = renderHtml(await layoutDiff(await diffFixture("rewire_connector")));
   const dom = await renderDom(html);

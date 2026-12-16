@@ -9,10 +9,11 @@ The package ships a second binary, `flow-delta-gitlab`, for merge-request report
 
 ## Sample pipeline
 
-[`examples/gitlab-ci.yml`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.1/examples/gitlab-ci.yml) is the supported recipe. It:
+[`examples/gitlab-ci.yml`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.13.0/examples/gitlab-ci.yml) is the supported recipe. It:
 
 - runs on merge-request pipelines only;
 - sets `GIT_DEPTH: 0` so the base SHA is available;
+- installs one package version from the pinned range and reuses it for each CLI and reporter;
 - diffs `$CI_MERGE_REQUEST_DIFF_BASE_SHA` against the source-branch HEAD (see [Choosing the `--to` ref](#choosing-the---to-ref));
 - runs `flow-delta` with `--changed-only`;
 - keeps the out directory as a job artifact;
@@ -34,7 +35,7 @@ Use `$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA` instead. GitLab sets it to the real so
 
 To check which style a project uses, print the variables in the job. `$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA` is non-empty, and differs from `$CI_COMMIT_SHA`, exactly when merged results or merge trains are in use.
 
-The smoke harness, [`scripts/smoke-gitlab.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.1/scripts/smoke-gitlab.ts), uses the same shape. It seeds a dedicated sample repo, pushes a base `master` branch and a smoke/e2e feature branch, and opens the MR. It uses `git` and [`glab`](https://docs.gitlab.com/cli/), so `glab auth status` must succeed for the target GitLab host before you run it.
+The smoke harness, [`scripts/smoke-gitlab.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.13.0/scripts/smoke-gitlab.ts), uses the same shape. It seeds a dedicated sample repo, pushes a base `master` branch and a smoke/e2e feature branch, and opens the MR. It uses `git` and [`glab`](https://docs.gitlab.com/cli/), so `glab auth status` must succeed for the target GitLab host before you run it.
 
 ```bash
 npm run smoke:gitlab -- --remote-url <gitlab-repo-url>
@@ -44,7 +45,15 @@ The default local repo path is `sample-project/`, which the script turns into it
 
 ## Inputs
 
-The reporter reads these CI variables by default. CLI flags override them for local testing.
+For both GitHub and GitLab, `--in` takes precedence over the reporter's
+output-directory environment variables. Flow reporters use
+`FLOW_DELTA_OUT_DIR`, then the legacy `FLOW_LENS_OUT_DIR`, then
+`./flow-delta-out`. FlexiPage reporters use `FLEXIPAGE_DELTA_OUT_DIR`, then
+`./flexipage-delta-out`. Each reporter skips malformed or mismatched
+`*.diff.json` files and prints a warning naming the file. A directory can
+contain both products' artifacts.
+
+The GitLab reporter reads these CI variables by default. CLI flags override them for local testing.
 
 | Variable                 | Purpose                                        |
 | ------------------------ | ---------------------------------------------- |
@@ -76,7 +85,7 @@ Then comes a short summary header, one row per changed flow, and a `View` link t
 - Flow Attributes is a `+0 / -0 / ~N` count of flow-root property changes, such as `status`, `apiVersion`, or `runInMode`. Header fields always exist, so additions and removals are always `0`.
 - The artifact URL points at the job-artifact browse route under `CI_PROJECT_URL`.
 
-To preview the Markdown for a before and after pair without the full smoke harness (no tarball build, no sample repo, no push), use [`scripts/preview-comment.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.1/scripts/preview-comment.ts):
+To preview the Markdown for a before and after pair without the full smoke harness (no tarball build, no sample repo, no push), use [`scripts/preview-comment.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.13.0/scripts/preview-comment.ts):
 
 ```bash
 npm run preview:comment -- --product flow \
@@ -103,7 +112,7 @@ A third binary, `flow-delta-github`, brings the same reporting to GitHub pull re
 
 ### Sample workflow
 
-[`examples/github-actions.yml`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.1/examples/github-actions.yml) is the supported recipe. It:
+[`examples/github-actions.yml`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.13.0/examples/github-actions.yml) is the supported recipe. It:
 
 - runs on `pull_request`;
 - grants `permissions: { contents: read, pull-requests: write }`;
@@ -122,9 +131,9 @@ The reporter reads these `GITHUB_*` variables by default. CLI flags override the
 | `GITHUB_REPOSITORY`               | `owner/repo`                                                            |
 | PR number                         | from the `pull_request` event payload at `GITHUB_EVENT_PATH`, or `--pr` |
 | `GITHUB_SERVER_URL`               | Base for the artifact link (default `https://github.com`)               |
-| `GITHUB_RUN_ID`                   | Run whose artifacts hold the HTML                                       |
+| `GITHUB_RUN_ID`                   | Workflow run with the downloadable fallback artifacts                   |
 | `GITHUB_SHA`                      | Commit shown in the comment footer                                      |
-| `GITHUB_TOKEN`                    | Needs `permissions: pull-requests: write`                               |
+| `GITHUB_TOKEN`                    | Needs `permissions: pull-requests: write` to publish and comment        |
 | `--artifact-urls <manifest.json>` | Optional map of `<artifact>.html` to a live-render URL                  |
 
 ### The comment, and how it stays sticky
@@ -135,20 +144,29 @@ The marker, table, and `changedFlowAttributes` rule are the same as GitLab's. `i
 - Changes with no existing sticky comment: `POST` to `/repos/{owner}/{repo}/issues/{pr}/comments`.
 - An existing sticky comment: `PATCH` `/repos/{owner}/{repo}/issues/comments/{id}`.
 - No PR number can be found (for example, the workflow ran on `push`): the reporter does nothing.
-- Non-2xx API responses fail the reporter only. Pair the step with `continue-on-error: true` to keep the job non-blocking.
+- Comment API failures set the reporter's exit code to 1. Pair the step with `continue-on-error: true` to keep the job non-blocking.
 - **Fork PRs:** the default `GITHUB_TOKEN` on a fork's `pull_request` event is read-only, so commenting fails. Use `pull_request_target` and accept its security caveats, or accept that fork PRs need elevated configuration to get comments.
 
 ### Artifact link
 
-By default, the comment links to the workflow run's artifacts page: `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}`.
+The reporters automatically publish one HTML render per changed flow or page to the pull request's **Artifacts** tab. **View** opens that artifact. Each artifact is associated with the PR head when the reporter can resolve it. Reruns publish under the same name for the same identity. Switching from `GITHUB_TOKEN` to a personal access token can create a second set. Use a workflow `concurrency` group per PR with `cancel-in-progress: true` to prevent older runs from finishing last.
 
-Viewing is **download, then open**. GitHub Actions artifacts are login-gated zips, not browsable files, so there's no per-file deep link like GitLab's job-artifact browse route. FlowDelta's artifact is one self-contained HTML file with no external URLs, so download-then-open gives the full interactive experience offline. No server is needed.
+If publishing fails, the reporter logs the error to stderr, posts the comment, and links affected rows to the workflow run. Keep the workflow's `actions/upload-artifact` steps so reviewers can download the zip, extract it, and open the self-contained HTML offline. If any **View** link opens a PR artifact, the comment also links to the workflow run for reviewers without the preview.
 
-With `--artifact-urls <manifest.json>`, the reporter reads a JSON object shaped like `{ "My_Flow.html": "https://..." }`. The reporter matches the manifest key to the `.diff.json` filename with the suffix replaced by `.html`. A matching entry wins for that flow, and flows without an entry fall back to the run's artifacts page. A missing, empty, malformed, or non-object manifest counts as empty, and values that aren't `http://` or `https://` strings are ignored. The manifest hook is deliberately generic so other reporters can adopt it without changing the comment renderer.
+With `--artifact-urls <manifest.json>`, the reporter reads a JSON object shaped like `{ "My_Flow.html": "https://..." }`. It matches the manifest key to the `.diff.json` filename with the suffix replaced by `.html`. For a match, **View** opens the manifest URL and **PR artifact** opens the GitHub copy when publishing succeeds. A missing, empty, malformed, or non-object manifest counts as empty, and values that aren't `http://` or `https://` strings are ignored.
+
+### Reviewer setup
+
+Pull Request Artifacts is a GitHub preview that each reviewer enables on their own account.
+
+1. Open your profile menu, choose **Feature preview**, and enable **Pull Request Artifacts**.
+2. Open an artifact, select the gear menu, and turn on **Show preview by default** to open the interactive render automatically. With source view selected, click the eye button to switch to the render.
+
+See [GitHub's guide to pull request artifacts](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/adding-artifacts-to-a-pull-request).
 
 ### Live renders on private repos
 
-The default works on private repos with nothing but the workflow file. If you'd rather have reviewers click into a live render than download a zip, publish the HTML to storage you own and pass the URLs in with `--artifact-urls`.
+PR artifacts provide live renders on private repos without external hosting or an extra workflow step. See [Reviewer setup](#reviewer-setup) for the account settings. To offer live renders to reviewers without the preview, host the HTML yourself and provide a URL manifest with `--artifact-urls`.
 
 **Trust boundary (applies to every option below):** FlowDelta ships the CLI and template code. Every credential is one _you_ create, and every server is one _you_ deploy in _your_ infrastructure. FlowDelta as a project holds no token, runs no server, and never sees your repo or artifacts.
 
@@ -180,25 +198,25 @@ This gives you a stable base URL, and it's what the demo uses. CI uploads to R2 
 ${ARTIFACT_BASE_URL}/${GITHUB_REPOSITORY}/${PR}/${GITHUB_SHA}/${stem}.html?exp=<unixSeconds>&sig=<hmac>
 ```
 
-The HMAC is SHA-256 over `${key}:${exp}`, using `ARTIFACT_HMAC_KEY`. The Worker template in [`examples/cloudflare-worker/`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.1/examples/cloudflare-worker/) recomputes the signature, rejects expired or tampered links, reads the object through its R2 binding, and streams it with `content-type: text/html`.
+The HMAC is SHA-256 over `${key}:${exp}`, using `ARTIFACT_HMAC_KEY`. The Worker template in [`examples/cloudflare-worker/`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.13.0/examples/cloudflare-worker/) recomputes the signature, rejects expired or tampered links, reads the object through its R2 binding, and streams it with `content-type: text/html`.
 
 One-time setup:
 
 1. Install and sign in to Wrangler: `npm i -g wrangler && wrangler login`.
-2. Copy [`examples/cloudflare-worker/`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.1/examples/cloudflare-worker/), set `bucket_name` in `wrangler.toml`, and deploy it.
+2. Copy [`examples/cloudflare-worker/`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.13.0/examples/cloudflare-worker/), set `bucket_name` in `wrangler.toml`, and deploy it.
 3. Set the required Worker secret with `wrangler secret put ARTIFACT_HMAC_KEY`. Until configured, the Worker returns HTTP 503 without reading R2.
 4. Add the GitHub secrets `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `ARTIFACT_HMAC_KEY` (the same HMAC value).
 5. Add the GitHub variable `ARTIFACT_BASE_URL` with the Worker URL.
 
 The example workflow publishes under the key `${GITHUB_REPOSITORY}/${{ github.event.number }}/$GITHUB_SHA/${stem}.html`, so reruns and stale PRs don't collide. It always keeps the default `actions/upload-artifact` step as a fallback that needs no infrastructure.
 
-The GitHub smoke harness, [`scripts/smoke-github.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.12.1/scripts/smoke-github.ts), creates or reuses `Syntax-Syllogism/flow-delta-example`, seeds fixture "before" files on `main`, pushes fixture "after" files to a smoke branch, writes the Worker-backed workflow, and opens the PR with `gh pr create`. It assumes the repo secrets and the Worker already exist. Those one-time owner setup steps aren't automated on purpose.
+The GitHub smoke harness, [`scripts/smoke-github.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.13.0/scripts/smoke-github.ts), creates or reuses `Syntax-Syllogism/flow-delta-example`, seeds fixture "before" files on `main`, pushes fixture "after" files to a smoke branch, writes the Worker-backed workflow, and opens the PR with `gh pr create`. It assumes the repo secrets and the Worker already exist. Those one-time owner setup steps aren't automated on purpose.
 
 `test/report-core.test.ts` and `test/github-report.test.ts` cover the helper functions and the API orchestration.
 
 ## FlexiPageDelta reporting
 
-The matching reporters are `flexipage-delta-gitlab` and `flexipage-delta-github`. They read FlexiPage `*.diff.json` files from the directory given to `--in` (or `FLOW_LENS_OUT_DIR`) and use the shared comment builder in `src/ci/report-core.ts`.
+The matching reporters are `flexipage-delta-gitlab` and `flexipage-delta-github`. They read FlexiPage `*.diff.json` files from the directory selected by `--in` or `FLEXIPAGE_DELTA_OUT_DIR` and use the shared comment builder in `src/ci/report-core.ts`.
 
 FlexiPage comments use the marker `<!-- FlexiPageDelta:report -->` and this table:
 
@@ -206,6 +224,6 @@ FlexiPage comments use the marker `<!-- FlexiPageDelta:report -->` and this tabl
 | Page | Components (+/–/~) | Regions (+/–/~) | Page Attributes (+/-/~) | Diff |
 ```
 
-Component counts cover added, removed, and modified items. Region counts cover added, removed, and region `type` or `mode` changes. A template-only change is non-zero and still produces a comment. GitLab uses the job-artifact browse path. GitHub uses the workflow-run artifact URL, with the same optional `--artifact-urls` manifest as the Flow reporter.
+Component counts cover added, removed, and modified items. Region counts cover added, removed, and region `type` or `mode` changes. A template-only change is non-zero and still produces a comment. GitLab uses the job-artifact browse path. GitHub publishes one artifact per changed page with the same fallback and optional `--artifact-urls` manifest as the Flow reporter. See [Reviewer setup](#reviewer-setup) to enable rendered previews.
 
 The FlexiPage entrypoints take the same platform credentials and environment as their Flow counterparts. Without `--in`, they read `flexipage-delta-out`. See [flexipage.md](flexipage.md) for the product-specific artifact and CLI behavior.

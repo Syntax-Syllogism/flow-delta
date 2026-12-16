@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm install --no-save @syntax-syllogism/flow-delta@^0.12
+      - run: npm install --no-save @syntax-syllogism/flow-delta@^0.13
       - run: |
           ./node_modules/.bin/flow-delta \
             --repo . \
@@ -64,7 +64,8 @@ jobs:
           ./node_modules/.bin/flow-delta-github --in flow-delta-out --artifact-urls flow-delta-out/urls.json
           ./node_modules/.bin/flexipage-delta-github --in flexipage-delta-out --artifact-urls flexipage-delta-out/urls.json
         continue-on-error: true
-      - name: Report with baseline artifact link
+      # Reporters with PR artifact support publish automatically. Keep the zip uploads for fallback.
+      - name: Report without hosted render URLs
         if: ${{ vars.ARTIFACT_BASE_URL == '' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

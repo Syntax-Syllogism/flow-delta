@@ -1,7 +1,13 @@
 import { agentsUsage } from "../util/agents-install.ts";
 import { parseArgs } from "node:util";
 import { versionLine } from "../util/version.ts";
-import { findStickyNote, type ReporterProduct, normalizePath, type ReportNote } from "./report-core.ts";
+import {
+  findStickyNote,
+  type ReporterProduct,
+  resolveInputDir,
+  normalizePath,
+  type ReportNote,
+} from "./report-core.ts";
 
 export interface GitLabReporterEnv {
   apiUrl: string;
@@ -98,7 +104,7 @@ export async function runReporter<T extends { stem: string }>(
       return;
     }
 
-    const inputDir = parsed.values.in ?? process.env.FLOW_LENS_OUT_DIR ?? product.inputDir;
+    const inputDir = resolveInputDir(product, parsed.values.in);
     const records = product.readResults(inputDir);
 
     const env = resolveEnv(parsed.values, product.marker);

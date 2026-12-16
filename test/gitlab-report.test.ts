@@ -176,7 +176,8 @@ for (const [product, upsert, run] of [
 
 test("sample GitLab job preserves shell line continuations", () => {
   const config = readFileSync(join(process.cwd(), "examples", "gitlab-ci.yml"), "utf8").replace(/\r\n/g, "\n");
-  assert.match(config, /script:\n    - \|\n(?:      #.*\n)*      npx .* flow-delta \\\n/);
+  assert.match(config, /script:\n    - \|\n(?:      #.*\n)*      \.\/node_modules\/\.bin\/flow-delta \\\n/);
+  assert.match(config, /    - \|\n      \.\/node_modules\/\.bin\/flexipage-delta \\\n/);
 });
 
 function jsonResponse(body: unknown, status = 200): Response {

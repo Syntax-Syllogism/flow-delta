@@ -76,16 +76,16 @@ npx flow-delta-github --in flow-delta-out
 
 FlexiPageDelta has matching reporters. Use `flexipage-delta-gitlab` or `flexipage-delta-github` and point `--in` at `flexipage-delta-out`.
 
-When changes are reverted, the CI reporters update the existing sticky comment with the current empty state. The GitHub reporter also accepts `--artifact-urls <manifest.json>` for live-render links you host yourself, such as R2 presigned URLs or Cloudflare Worker URLs. [docs/ci.md](docs/ci.md) has workflow recipes for GitLab and GitHub, private-repo artifact viewing, and smoke tests.
+When changes are reverted, the CI reporters update the existing sticky comment with the current empty state. The GitHub reporters publish interactive diffs to the PR's **Artifacts** tab and accept `--artifact-urls <manifest.json>` for links you host yourself. The CI guide covers the GitHub preview settings, workflow recipes, and smoke tests. [Reviewer setup](docs/ci.md#reviewer-setup)
 
 ## For agents
 
 Run `flow-delta agents install --agent codex --yes` from your project directory
 to add usage guidance to `AGENTS.md` and copy the bundled skill. The same
 `agents install` command is available on `flexipage-delta` and all four CI
-reporters. Change into another project's directory to target it. Setup requires
-`npx` from npm and uses the skills CLI's agent selection and confirmation prompts
-when you omit `--agent` and `--yes`.
+reporters. Change into another project's directory to target it. Setup needs no
+`npx` or network access: it copies the bundled skill itself and prompts for
+agent selection and confirmation when you omit `--agent` and `--yes`.
 
 Use one input mode per command. Conflicting mode flags exit with code `1`. Git comparisons warn when a pattern matches neither ref.
 

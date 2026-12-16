@@ -20,27 +20,26 @@ flexipage-delta-github agents install --agent codex --yes
 flexipage-delta-gitlab agents install --agent codex --yes
 ```
 
-To target a different project, change into its directory first. Omit `--agent`
-to use the skills CLI's agent selection, or choose an ID such as `codex` or
-`claude-code`. Omit `--yes` for the skills CLI's normal confirmation prompts.
-Setup uses Node.js 24 or newer and `npx` from npm. Install or reinstall Node.js
-with npm if `npx` is missing from PATH. On the first run, npx may need registry
-access to fetch the installer.
+To target a different project, change into its directory first. Use `--agent`
+to select an agent such as `codex` or `claude-code`. Omit it to use agent
+detection and interactive selection. For unattended setup, pass `--yes`
+(or `-y`) to accept the selected destinations and replace any modified
+`SKILL.md` there. Without that flag, setup prompts for confirmation and lists
+the files it will replace. Without a terminal, setup stops before writing
+anything unless `--yes` is passed.
 
-Setup copies the skill shipped with your installed package into the selected
-agent's project skills directory. Codex discovers it at
-`.agents/skills/<executable>/SKILL.md`. After the skill install succeeds, setup
-adds or refreshes one managed block per executable in the local `AGENTS.md`.
-It preserves surrounding instructions and leaves the skills lockfile and
-`.gitignore` alone. Rerun after upgrading the package or after correcting a
-reported failure. If the skill succeeded and writing `AGENTS.md` failed, the
-copied skill is already available.
+Setup uses Node.js 24 or newer to copy the skill bundled with the package
+directly into the project's skills directory. Codex uses
+`.agents/skills/<executable>/SKILL.md` and Claude Code uses
+`.claude/skills/<executable>/SKILL.md`. The copy needs no installer download
+or registry access.
 
-The installer pins `skills@1.11.0` in `src/util/agents-install.ts`. When bumping
-the pin, verify that the version supports `--project --copy --no-lockfile
---no-gitignore` and check its completion and cancellation output. Pack the npm
-package and test a fresh install and rerun from a disposable project.
-See the [skills CLI command reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md).
+After the copy succeeds, setup adds or refreshes one managed block per
+executable in the local `AGENTS.md`. It preserves surrounding instructions,
+other files in the skill directory, the skills lockfile, and `.gitignore`.
+Rerun setup after upgrading the package or after correcting a reported
+failure. If writing `AGENTS.md` fails after the copy, the copied skill is
+already available.
 
 ## Quick reference
 

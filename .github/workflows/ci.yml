@@ -15,6 +15,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The pinned selector can use a self-hosted runner for private, same-repo PRs
+  # and private manual runs. Fork PRs and the public mirror use ubuntu-latest.
+  # Both org runner groups disallow public repositories, and first-time
+  # contributors to the public mirror require approval.
   choose-runner:
     uses: Syntax-Syllogism/workflows/.github/workflows/choose-runner.yml@3c1bca650526784ca0c938acd132c75cc89bdeb5 # workflows/v2
     secrets:

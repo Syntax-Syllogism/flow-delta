@@ -146,7 +146,7 @@ See [ci.md](ci.md) for GitLab details. Key checks:
 1. **Token.** Does `$FlowDelta_GITLAB_TOKEN` exist and have the `api` scope? Run locally with `--token` to test.
 2. **diff.json files.** The reporter reads `*.diff.json` from the output directory. Are they present and valid? Run `flow-delta` first to create them.
 3. **API permissions.** The reporter creates and updates notes on the MR. Check that the token's project or group has API access.
-4. **CI logs.** Reporter errors go to stdout. Look for API error codes (401 auth, 404 not found, and so on).
+4. **CI logs.** Reporter errors go to stderr. Look for API error codes (401 auth, 404 not found, and so on).
 
 ### Symptom: `flow-delta-github` fails, or the PR comment doesn't appear
 
@@ -155,7 +155,8 @@ See [ci.md](ci.md#github-actions) for the full GitHub flow. Key checks:
 1. **Token and permissions.** The job needs `permissions: pull-requests: write` for `$GITHUB_TOKEN`. On a fork PR, the default `pull_request` token is read-only, so commenting fails there by design. See `ci.md` for the `pull_request_target` caveat.
 2. **PR number.** The reporter makes no API calls if it can't resolve a PR number. For example, the workflow ran on `push` instead of `pull_request`, or `GITHUB_EVENT_PATH` doesn't point at a `pull_request` payload. Pass `--pr <number>` locally to test.
 3. **diff.json files.** As with GitLab, run `flow-delta` first. A run with zero changed diffs (including no `changedFlowAttributes`) is also a no-op, by design.
-4. **Job logs.** Errors go to stdout. Look for GitHub API codes (401, 403, 404). When the step is marked `continue-on-error: true`, a non-2xx response fails the reporter but not the job.
+4. **Job logs.** Look for GitHub API errors (401, 403, 404) on stderr. PR artifact publishing failures go to stderr and leave the comment intact, with workflow-run links for affected rows. A failed comment request sets the reporter's exit code to 1. Use `continue-on-error: true` to keep the workflow job running.
+5. **Preview settings.** If **View** returns you to the conversation or opens HTML source, check your account's feature preview and artifact display setting. The comment links to the workflow run for downloads when **View** uses a PR artifact. [Reviewer setup](ci.md#reviewer-setup)
 
 ## Performance
 

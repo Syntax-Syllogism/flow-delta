@@ -24,6 +24,8 @@ test("GitHub smoke workflow runs and reports both metadata products", () => {
 
   assert.match(workflow, /name: flow-delta-out[\s\S]*path: flow-delta-out/);
   assert.match(workflow, /name: flexipage-delta-out[\s\S]*path: flexipage-delta-out/);
+  assert.match(workflow, /name: Publish to R2 \+ sign\n\s+env:\n\s+AWS_DEFAULT_REGION: auto\n/);
+  assert.match(workflow, /name: Publish FlexiPage to R2 \+ sign\n\s+env:\n\s+AWS_DEFAULT_REGION: auto\n/);
   assert.match(workflow, /r2-publish\.mjs flow-delta-out/);
   assert.match(workflow, /r2-publish\.mjs flexipage-delta-out/);
   assert.match(workflow, /flow-delta-github --in flow-delta-out --artifact-urls flow-delta-out\/urls\.json/);

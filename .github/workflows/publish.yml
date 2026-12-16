@@ -54,9 +54,14 @@ jobs:
       # from the registry and bypasses it. See actions/runner-images#13883.
       - name: Activate a clean npm via corepack
         run: |
-          corepack enable
+          corepack enable npm
           corepack prepare npm@11.21.2 --activate
-          npm --version
+          actual="$(npm --version)"
+          echo "npm version: $actual"
+          if [ "$actual" != "11.21.2" ]; then
+            echo "Expected npm 11.21.2, got $actual" >&2
+            exit 1
+          fi
 
       - name: Install dependencies
         run: npm ci

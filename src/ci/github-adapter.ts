@@ -2,7 +2,8 @@ import { agentsUsage } from "../util/agents-install.ts";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { versionLine } from "../util/version.ts";
-import { findStickyNote, type ReporterProduct, loadArtifactUrls, resolveArtifactUrl } from "./report-core.ts";
+import { githubHeaders, publishPrArtifacts } from "./github-pr-artifacts.ts";
+import { findStickyNote, type ReporterProduct, resolveInputDir, loadArtifactUrls } from "./report-core.ts";
 
 export interface GitHubComment {
   id: number;
@@ -35,12 +36,7 @@ export async function upsertComment(
   fetchImpl: typeof fetch,
   updateOnly = false,
 ): Promise<void> {
-  const headers = {
-    Authorization: `Bearer ${env.token}`,
-    Accept: "application/vnd.github+json",
-    "X-GitHub-Api-Version": "2022-11-28",
-    "Content-Type": "application/json",
-  };
+  const headers = githubHeaders(env.token);
   const marker = env.marker;
   const comments = await listComments(fetchImpl, env, headers);
   const sticky = findStickyNote(
@@ -102,10 +98,11 @@ export async function runReporter<T extends { stem: string }>(
       return;
     }
 
-    const inputDir = parsed.values.in ?? process.env.FLOW_LENS_OUT_DIR ?? product.inputDir;
+    const inputDir = resolveInputDir(product, parsed.values.in);
     const records = product.readResults(inputDir);
 
-    const prNumber = resolvePrNumber(parsed.values);
+    const eventPr = readEventPr();
+    const prNumber = stringValueOptional(parsed.values.pr) ?? eventPr?.number;
     if (prNumber === undefined) {
       console.error("No pull request number resolved (not a pull_request event); skipping GitHub comment.");
       return;
@@ -114,14 +111,33 @@ export async function runReporter<T extends { stem: string }>(
     const env = resolveEnv(parsed.values, product.marker, prNumber);
     const urls = loadArtifactUrls(stringValueOptional(parsed.values["artifact-urls"]));
     const fallbackUrl = artifactUrl(env);
-    const results = records.map((record) => ({
-      ...record,
-      artifactUrl: resolveArtifactUrl(record.stem, urls, fallbackUrl),
-    }));
+    const published = await publishPrArtifacts(
+      {
+        env,
+        inputDir,
+        label: product.artifactLabel,
+        stems: records.map(({ stem }) => stem),
+        headSha: eventPr?.number === prNumber ? eventPr.headSha : undefined,
+      },
+      fetch,
+    );
+    let downloadUrl: string | undefined;
+    const results = records.map((record) => {
+      const key = `${record.stem}.html`;
+      const manifestUrl = urls[key];
+      const prArtifactUrl = published[key];
+      if (prArtifactUrl && !manifestUrl) downloadUrl = fallbackUrl;
+      return {
+        ...record,
+        artifactUrl: manifestUrl ?? prArtifactUrl ?? fallbackUrl,
+        prArtifactUrl: manifestUrl ? prArtifactUrl : undefined,
+      };
+    });
 
     const body = product.buildComment(results, {
       marker: env.marker,
       commitSha: env.commitSha,
+      downloadUrl,
     });
     await upsertComment(env, body, fetch, records.length === 0);
   } catch (error) {
@@ -130,21 +146,21 @@ export async function runReporter<T extends { stem: string }>(
   }
 }
 
-function resolvePrNumber(values: Record<string, string | boolean | undefined>): string | undefined {
-  const fromFlag = stringValueOptional(values.pr);
-  if (fromFlag) {
-    return fromFlag;
-  }
-
+function readEventPr(): { number: string; headSha?: string } | undefined {
   const eventPath = process.env.GITHUB_EVENT_PATH;
   if (!eventPath) {
     return undefined;
   }
 
   try {
-    const event = JSON.parse(readFileSync(eventPath, "utf8")) as { pull_request?: { number?: number } };
-    const number = event.pull_request?.number;
-    return typeof number === "number" ? String(number) : undefined;
+    const event = JSON.parse(readFileSync(eventPath, "utf8")) as {
+      pull_request?: { number?: unknown; head?: { sha?: unknown } };
+    };
+    const pr = event.pull_request;
+    if (typeof pr?.number === "number") {
+      const sha = pr.head?.sha;
+      return { number: String(pr.number), headSha: typeof sha === "string" && sha.length > 0 ? sha : undefined };
+    }
   } catch {
     return undefined;
   }

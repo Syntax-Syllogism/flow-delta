@@ -7,7 +7,11 @@ export interface DomHarness {
   close(): void;
 }
 
-export async function renderDom(html: string, storage: Record<string, string> = {}): Promise<DomHarness> {
+export async function renderDom(
+  html: string,
+  storage: Record<string, string> = {},
+  loading: "document" | "pr-preview" = "document",
+): Promise<DomHarness> {
   const window = new Window({
     url: "http://flow-delta.test/",
     settings: {
@@ -25,8 +29,14 @@ export async function renderDom(html: string, storage: Record<string, string> = 
     for (const [key, value] of Object.entries(storage)) {
       window.localStorage.setItem(key, value);
     }
-    window.document.write(html);
-    window.document.close();
+    if (loading === "pr-preview") {
+      window.document.body.innerHTML = html;
+      // happy-dom does not load the invalid image, so dispatch the browser's error event.
+      window.document.querySelector('img[onerror][src="data:,"]')?.dispatchEvent(new window.Event("error"));
+    } else {
+      window.document.write(html);
+      window.document.close();
+    }
     await window.happyDOM.waitUntilComplete();
     if (scriptErrors.length > 0) {
       throw new Error("Rendered client script error: " + scriptErrors.join("; "));

@@ -53,8 +53,14 @@ test("shared Git discovery preserves literal, star, double-star, and question-ma
       { repo: "repo", fromRef: "ref", toRef: "ref", pattern: "flows/**/*.xml", changedOnly: false },
       runner,
     ),
-    ["flows/nested/a.xml", "flows/nested/ab.xml"],
+    ["flows/a.xml", "flows/ab.xml", "flows/nested/a.xml", "flows/nested/ab.xml"],
   );
+  assert.deepEqual(discoverGitMetadataFilesAtRef("repo", "ref", "flows/**.xml", runner), [
+    "flows/a.xml",
+    "flows/ab.xml",
+    "flows/nested/a.xml",
+    "flows/nested/ab.xml",
+  ]);
   assert.deepEqual(
     discoverGitMetadataFiles(
       { repo: "repo", fromRef: "ref", toRef: "ref", pattern: "flows/nested/?.xml", changedOnly: false },
@@ -84,7 +90,7 @@ test("shared Git discovery uses changed-only diff output", () => {
       repo: "repo",
       fromRef: "old",
       toRef: "new",
-      pattern: "flows/*.flow-meta.xml",
+      pattern: "flows/**/*.flow-meta.xml",
       changedOnly: true,
     },
     runner,
@@ -101,7 +107,7 @@ test("shared Git discovery can match one ref without querying it twice", () => {
     return "flows/Z.xml\0flows/nested/A.xml\0flows/nested/A.xml\0";
   });
 
-  assert.deepEqual(files, ["flows/nested/A.xml"]);
+  assert.deepEqual(files, ["flows/Z.xml", "flows/nested/A.xml"]);
   assert.deepEqual(calls, [["ls-tree", "-r", "--full-tree", "--name-only", "-z", "snapshot-ref"]]);
 });
 

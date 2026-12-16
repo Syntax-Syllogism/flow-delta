@@ -6,26 +6,27 @@ FlowDelta:
     GIT_DEPTH: 0
   before_script:
     - apk add --no-cache git
+    - npm install --no-save @syntax-syllogism/flow-delta@^0.13
   script:
     - |
       # see /docs/ci.md for details on how this works
-      npx --yes -p @syntax-syllogism/flow-delta@latest flow-delta \
+      ./node_modules/.bin/flow-delta \
         --repo . \
         --from "$CI_MERGE_REQUEST_DIFF_BASE_SHA" \
         --to   "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" \
         --path 'force-app/**/*.flow-meta.xml' \
         --changed-only \
         --out flow-delta-out --json
-    - npx --yes -p @syntax-syllogism/flow-delta@latest flow-delta-gitlab --in flow-delta-out
+    - ./node_modules/.bin/flow-delta-gitlab --in flow-delta-out
     - |
-      npx --yes -p @syntax-syllogism/flow-delta@latest flexipage-delta \
+      ./node_modules/.bin/flexipage-delta \
         --repo . \
         --from "$CI_MERGE_REQUEST_DIFF_BASE_SHA" \
         --to   "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" \
         --path 'force-app/**/*.flexipage-meta.xml' \
         --changed-only \
         --out flexipage-delta-out --json
-    - npx --yes -p @syntax-syllogism/flow-delta@latest flexipage-delta-gitlab --in flexipage-delta-out
+    - ./node_modules/.bin/flexipage-delta-gitlab --in flexipage-delta-out
   artifacts:
     paths: [flow-delta-out, flexipage-delta-out]
     expire_in: 30 days

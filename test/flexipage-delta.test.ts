@@ -364,6 +364,31 @@ test("the default view is resolved in the head, so the outline never flashes fir
   assert.doesNotMatch(outlineOnly.slice(0, outlineOnly.indexOf("<body>")), /<html[^>]+data-view=/);
 });
 
+test("the PR artifact bootstrap restores FlexiPage view and activates the controls", async () => {
+  const before = page(region("main", "Region", component("custom:widget", property("value", "before"))));
+  const after = page(region("main", "Region", component("custom:widget", property("value", "after"))));
+  const diff = diffPage(await parseFlexiPage(before), await parseFlexiPage(after));
+  for (const template of ["recordHomeTemplateDesktop", undefined]) {
+    const html = renderOutline(diff, { template });
+    const dom = await renderDom(html, {}, "pr-preview");
+    try {
+      assert.equal(dom.document.documentElement.dataset.mode, "diff");
+      assert.equal(dom.document.documentElement.dataset.view, template ? "wireframe" : "outline");
+      if (template) {
+        const outline = dom.document.querySelector('[data-canvas-view="outline"]') as HTMLButtonElement;
+        outline.click();
+        assert.equal(dom.document.documentElement.dataset.view, "outline");
+      }
+      const item = dom.document.querySelector('[data-view-canvas="outline"] [data-item-id="main:0"]') as HTMLElement;
+      item.click();
+      assert.equal(dom.document.getElementById("panel-title")?.textContent, "custom:widget");
+      assert.deepEqual(dom.errors, []);
+    } finally {
+      dom.close();
+    }
+  }
+});
+
 test("FlexiPage filters execute in both canvases and keep wireframe cells for context", async () => {
   // Deliberately excluded from this harness: the pointer resizer depends on
   // layout geometry, which happy-dom does not compute.

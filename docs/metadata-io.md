@@ -31,7 +31,7 @@ Both Git-facing functions accept the small `GitRunner` port in tests. The defaul
 - **`changedOnly` mode** runs `git diff --no-relative --no-renames --name-only -z <from> <to> --` and applies the same matcher. Renames produce paths for both sides.
 - Git paths are repository-root-relative and NUL-delimited, including when the supplied repository directory is nested. Results are distinct and sorted.
 - A comparison warns if the pattern matches neither tree. A snapshot with no matches fails in the Flow CLI.
-- Patterns support literal paths, `*` within one path segment, `**` across segments, and `?` for one non-separator character. Brackets and other glob syntax are treated literally. There's no glob dependency.
+- Patterns support literal paths, `*` within one path segment, `**` across segments, `**/` for zero or more directories, and `?` for one non-separator character. Brackets and other glob syntax are treated literally. There's no glob dependency.
 
 Each CLI keeps its own argument policy. Flow Git mode still requires `--path`. FlexiPage Git mode defaults to `force-app/**/*.flexipage-meta.xml` when `--path` is omitted. Each CLI also keeps its own parser, empty-model factory, artifact naming, summaries, and per-file error and exit-code handling.
 
