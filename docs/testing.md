@@ -37,8 +37,9 @@ The exit code is the gate. It runs before build and tests in `prepublishOnly`, a
 - `test/outline.test.ts`: the as-built execution outline (`--as-built --format md`). It compares goldens in `test/goldens/outline/` and checks decisions, loops, fault paths, cycles, missing starts, and unreachable elements.
 - `test/cli-flags.test.ts`: the `--version` and unknown-option behavior of all six published binaries. Each prints `<bin> <package version>` and creates no output directory, and unknown options don't throw. See [cli.md](cli.md#help-and-version). Also `agents install` from packaged entry points, with no npm on `PATH`: native skill copies, managed `AGENTS.md` blocks (including CRLF, BOM, mode, and symlink preservation), the confirmation rules for replacing a modified skill, and `--agent` target selection. See [agents.md](agents.md).
 - `test/sync-example-version.test.ts`: the release version sync, which must update the single `^major.minor` FlowDelta pin in both `examples/github-actions.yml` and `examples/gitlab-ci.yml`.
-- `test/smoke-common.test.ts`: the shared smoke-harness helpers used by both the GitLab and GitHub smoke scripts (for example `renameFlowMetadata` and `stageAndCommit`).
+- `test/smoke-common.test.ts`: the shared smoke-harness helpers used by both the GitLab and GitHub smoke scripts (for example `renameFlowMetadata`, `stageAndCommit`, `buildSmokeReviewBody`, `isSmokeBranch`, `selectSupersededReviews`, and `pruneLocalSmokeBranches`), plus GitLab remote-URL parsing.
 - `test/smoke-github.test.ts`: the GitHub smoke entrypoint and generated workflow, including both Flow and FlexiPage diff and report pipelines.
+- `test/smoke-report.test.ts`: tests for the smoke report verification helpers in `scripts/smoke-report.mjs` (comment table parsing with Unicode minus and ASCII hyphen, suffix matching, exact-count checks, PR artifact URL validation, and HTML diff/resource/filter assertions).
 - `docs-site/test/docs-site.test.mjs`: the documentation site's own suite, run by `npm test` in `docs-site/` (and by its `npm run build`). It covers `llms.txt`, README as the site index, rewritten links, pinned source URLs, the favicon, and self-hosted fonts (no Google Fonts references). See [docs-site.md](docs-site.md).
 
 ## Rendered-artifact DOM harness
@@ -62,12 +63,16 @@ The pointer-driven panel resizer is deliberately not covered. It depends on layo
 ## Fixtures (`fixtures/`)
 
 - `fixtures/parse/*.flow-meta.xml`: single-flow goldens for parser coverage.
-- `fixtures/diff/<case>/before.flow-meta.xml` and `after.flow-meta.xml`: real before/after pairs retrieved from an org, one directory per scenario. The scenarios are `noop_save`, `add_node`, `modify_assignment`, `modify_decision`, `rewire_connector`, and `fault_path`. The header-only cases are `deactivate_flow` and `bump_api_version`.
+- `fixtures/diff/<case>/before.flow-meta.xml` and `after.flow-meta.xml`: before/after pairs, one directory per scenario. The scenarios are `add_node`, `add_screen`, `complete_connectors`, `delete_node`, `fault_path`, `modify_assignment`, `modify_decision`, `modify_filter_logic`, `modify_resources`, `noop_save`, and `rewire_connector`. The header-only cases are `bump_api_version` and `deactivate_flow`.
 
-Two fixtures matter most:
+The smoke scripts collect every directory pair under `fixtures/diff/` automatically, so adding a fixture requires no smoke-script edit. Smoke rows are matched by fixture name rather than their `smoke-NN-` prefix because numbering shifts with directory sort order.
+
+Four fixtures matter most:
 
 - `noop_save` is a real save with **only** coordinate churn. It must produce zero node and edge changes. This is the main canonicalization gate.
 - `deactivate_flow` is the main flow-level fixture. The graph is unchanged, but `status` moves from `Active` to `Draft` and `summary.changedFlowAttributes` is 1.
+- `modify_resources` is the resource-reporting gate (`+1 / −1 / ~7` resources with zero node, edge, or header changes, and the Resources tab/popover in the rendered HTML).
+- `modify_filter_logic` is the numbered-`filterLogic` gate (reordered `filters` under `1 AND 2` reports one modified `recordLookup` node with zero resource changes).
 
 `npm run render:fixtures -- flow` also renders each fixture's `after` file as an as-built snapshot. It's named `<fixture>.snapshot.html`, with its optional JSON beside it.
 

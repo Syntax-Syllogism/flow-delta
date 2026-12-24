@@ -9,6 +9,7 @@ import {
   SMOKE_TARBALL_NAME,
   buildAndPackLocal,
   buildRepoGitIgnore,
+  buildSmokeReviewBody,
   cleanFlowDirectory,
   cleanFlexiPageDirectory,
   collectFlexiPageFixturePairs,
@@ -16,7 +17,10 @@ import {
   createBranch,
   ensureGitRepo,
   ensureRemote,
+  pruneLocalSmokeBranches,
   pushBranch,
+  readSmokePackageInfo,
+  selectSupersededReviews,
   stageAndCommit,
   stringValue,
   stringValueOptional,
@@ -97,6 +101,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     pushBranch(options.repoDir, options.remote, options.baseBranch);
 
     createBranch(options.repoDir, smokeBranch);
+    pruneLocalSmokeBranches(options.repoDir, options.branchPrefix, smokeBranch, options.baseBranch);
     cleanFlowDirectory(flowDir);
     cleanFlexiPageDirectory(flexiPageDir);
     writeText(gitIgnorePath, buildRepoGitIgnore());
@@ -106,10 +111,34 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     stageAndCommit(options.repoDir, smokeCommitMessage);
     pushBranch(options.repoDir, options.remote, smokeBranch);
 
+    const closedMrs = closeSupersededMergeRequests({
+      repoDir: options.repoDir,
+      remote: options.remote,
+      remoteUrl: options.remoteUrl,
+      branchPrefix: options.branchPrefix,
+      baseBranch: options.baseBranch,
+      currentBranch: smokeBranch,
+    });
+    if (closedMrs.length > 0) {
+      console.log(`Closed superseded merge requests: ${closedMrs.map((mr) => `!${mr.iid}`).join(", ")}`);
+    }
+
+    const reviewDescription = buildSmokeReviewBody({
+      platform: "gitlab",
+      fixtures: flowFixtures,
+      baseBranch: options.baseBranch,
+      branchPrefix: options.branchPrefix,
+      smokeBranch,
+      smokeRunId,
+      ...readSmokePackageInfo(ROOT),
+    });
+
     const mr = createMergeRequest({
       repoDir: options.repoDir,
       sourceBranch: smokeBranch,
       targetBranch: options.baseBranch,
+      title: smokeCommitMessage,
+      description: reviewDescription,
     });
 
     console.log(`Smoke repo: ${options.repoDir}`);
@@ -205,7 +234,165 @@ function buildSmokeCi(tarballName: string): string {
   ].join("\n");
 }
 
-function createMergeRequest(input: { repoDir: string; sourceBranch: string; targetBranch: string }): {
+export function parseGitLabProjectPath(remoteUrl: string): { host: string; projectPath: string } {
+  const trimmed = remoteUrl.trim();
+  const scpMatch = trimmed.match(/^(?:[^@/\s]+@)?([^:/\s]+):([^/\s].*?)(?:\.git)?\/?$/);
+  if (scpMatch && !trimmed.includes("://")) {
+    return { host: scpMatch[1], projectPath: scpMatch[2] };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("Could not parse GitLab remote URL");
+  }
+  const projectPath = parsed.pathname
+    .replace(/^\/+/, "")
+    .replace(/\/+$/, "")
+    .replace(/\.git$/, "");
+  if (!parsed.hostname || !projectPath) {
+    throw new Error("Could not determine GitLab host and project path from remote URL");
+  }
+  return { host: parsed.hostname, projectPath };
+}
+
+export interface OpenMergeRequest {
+  iid: number;
+  source_branch: string;
+  target_branch: string;
+  source_project_id?: number;
+  target_project_id?: number;
+  web_url?: string;
+}
+
+export function isSameProjectMergeRequest(mr: OpenMergeRequest): boolean {
+  return (
+    typeof mr.source_project_id === "number" &&
+    typeof mr.target_project_id === "number" &&
+    mr.source_project_id === mr.target_project_id
+  );
+}
+
+function resolveRemoteUrl(repoDir: string, remote: string, explicitUrl?: string): string {
+  if (explicitUrl) {
+    return explicitUrl;
+  }
+  return execFileSync("git", ["-C", repoDir, "remote", "get-url", remote], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+}
+
+// Delete through the API rather than `git push`: it stays in the project whose
+// MR was closed whatever the remote's push URL or rewrite rules say, and it
+// cannot remove a same-named tag.
+function deleteBranchIfPresent(glab: string, host: string, encodedPath: string, branch: string): void {
+  try {
+    execFileSync(
+      glab,
+      [
+        "api",
+        "--hostname",
+        host,
+        "--method",
+        "DELETE",
+        `projects/${encodedPath}/repository/branches/${encodeURIComponent(branch)}`,
+      ],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+  } catch (error) {
+    // Already gone. Any other failure, including a missing project, surfaces.
+    if (String((error as { stdout?: unknown }).stdout ?? "").includes("404 Branch Not Found")) {
+      return;
+    }
+    throw error;
+  }
+}
+
+export function closeSupersededMergeRequests(input: {
+  repoDir: string;
+  remote: string;
+  remoteUrl?: string;
+  branchPrefix: string;
+  baseBranch: string;
+  currentBranch: string;
+}): OpenMergeRequest[] {
+  const glab = resolveGlabCommand();
+  const { host, projectPath } = parseGitLabProjectPath(resolveRemoteUrl(input.repoDir, input.remote, input.remoteUrl));
+  const encodedPath = encodeURIComponent(projectPath);
+  const openMrs: OpenMergeRequest[] = [];
+  for (let page = 1; ; page += 1) {
+    const output = execFileSync(
+      glab,
+      ["api", "--hostname", host, `projects/${encodedPath}/merge_requests?state=opened&per_page=100&page=${page}`],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    const batch = JSON.parse(output) as OpenMergeRequest[];
+    openMrs.push(...batch);
+    if (batch.length < 100) {
+      break;
+    }
+  }
+
+  const superseded = selectSupersededReviews(
+    openMrs
+      .filter(isSameProjectMergeRequest)
+      .map((mr) => ({ ...mr, headBranch: mr.source_branch, baseBranch: mr.target_branch })),
+    input,
+  );
+  for (const mr of superseded) {
+    execFileSync(
+      glab,
+      [
+        "api",
+        "--hostname",
+        host,
+        "--method",
+        "POST",
+        `projects/${encodedPath}/merge_requests/${mr.iid}/notes`,
+        "-f",
+        `body=Superseded by ${input.currentBranch}.`,
+      ],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    execFileSync(
+      glab,
+      [
+        "api",
+        "--hostname",
+        host,
+        "--method",
+        "PUT",
+        `projects/${encodedPath}/merge_requests/${mr.iid}`,
+        "-f",
+        "state_event=close",
+      ],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    deleteBranchIfPresent(glab, host, encodedPath, mr.source_branch);
+  }
+  return superseded;
+}
+
+function createMergeRequest(input: {
+  repoDir: string;
+  sourceBranch: string;
+  targetBranch: string;
+  title: string;
+  description: string;
+}): {
   web_url: string;
 } {
   const glab = resolveGlabCommand();
@@ -219,7 +406,10 @@ function createMergeRequest(input: { repoDir: string; sourceBranch: string; targ
       input.sourceBranch,
       "--target-branch",
       input.targetBranch,
-      "--fill",
+      "--title",
+      input.title,
+      "--description",
+      input.description,
       "--remove-source-branch",
       "--yes",
     ],

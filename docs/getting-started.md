@@ -93,6 +93,7 @@ test/
   github-report.test.ts # GitHub reporter tests
   smoke-common.test.ts  # Shared smoke-harness scaffold tests
   smoke-github.test.ts  # GitHub smoke-harness workflow tests
+  smoke-report.test.ts  # Smoke report verification helpers
 
 fixtures/
   parse/                # Single-flow parser goldens
@@ -152,6 +153,6 @@ XML (after)  ┘              (build-model)├─► FlowDiff ─► layout ─�
 - [Architecture](architecture.md), for the pipeline.
 - [Rendering](render.md), for the interactive HTML.
 - The fixtures in `fixtures/diff/`, for real change patterns.
-- [CONTRIBUTING.md](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.0/CONTRIBUTING.md), for code style and how to report issues.
+- [CONTRIBUTING.md](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.1/CONTRIBUTING.md), for code style and how to report issues.
 
 Stuck? Try [Debugging and troubleshooting](debugging.md), or open an issue on [GitHub](https://github.com/Syntax-Syllogism/flow-delta/issues).

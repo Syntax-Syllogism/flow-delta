@@ -1601,6 +1601,10 @@ const DIFF_CASES: Array<{ name: string; expected: ExpectedSummary }> = [
     expected: { addedNodes: 0, removedNodes: 0, modifiedNodes: 1, addedEdges: 0, removedEdges: 0 },
   },
   {
+    name: "modify_filter_logic",
+    expected: { addedNodes: 0, removedNodes: 0, modifiedNodes: 1, addedEdges: 0, removedEdges: 0 },
+  },
+  {
     name: "rewire_connector",
     expected: { addedNodes: 0, removedNodes: 0, modifiedNodes: 0, addedEdges: 3, removedEdges: 3 },
   },
@@ -2271,5 +2275,27 @@ test("element filters keep document order for numbered filterLogic and sort for 
   assert.deepEqual(
     logicChanged.nodes.find((n) => n.id === "Get_Thing")?.changes?.map((c) => c.path),
     ["filterLogic"],
+  );
+});
+
+test('diff fixture "modify_filter_logic" reports reordered filters under numbered filterLogic', async () => {
+  const diff = await diffFixture("modify_filter_logic");
+  assert.equal(diff.summary.modifiedNodes, 1);
+  assert.equal(diff.summary.addedNodes, 0);
+  assert.equal(diff.summary.removedNodes, 0);
+  assert.equal(diff.summary.addedEdges, 0);
+  assert.equal(diff.summary.removedEdges, 0);
+  assert.equal(diff.summary.changedFlowAttributes, 0);
+  assert.equal(diff.summary.addedResources, 0);
+  assert.equal(diff.summary.removedResources, 0);
+  assert.equal(diff.summary.modifiedResources, 0);
+
+  const modified = diff.nodes.filter((n) => n.status === "modified");
+  assert.equal(modified.length, 1);
+  assert.equal(modified[0].id, "Get_Account");
+  assert.equal(modified[0].type, "recordLookup");
+  assert.deepEqual(
+    modified[0].changes?.map((c) => c.path),
+    ["filters[0].field", "filters[0].value.stringValue", "filters[1].field", "filters[1].value.stringValue"],
   );
 });

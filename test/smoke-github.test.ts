@@ -1,7 +1,10 @@
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildSmokeWorkflow } from "../scripts/smoke-github.ts";
+import { buildSmokeWorkflow, closeSupersededPullRequests } from "../scripts/smoke-github.ts";
 
 test("GitHub smoke script invokes main when run through tsx", () => {
   const output = execFileSync(process.execPath, ["--import", "tsx", "scripts/smoke-github.ts", "--help"], {
@@ -34,3 +37,62 @@ test("GitHub smoke workflow runs and reports both metadata products", () => {
     /flexipage-delta-github --in flexipage-delta-out --artifact-urls flexipage-delta-out\/urls\.json/,
   );
 });
+
+test(
+  "closeSupersededPullRequests leaves a fork PR with a matching branch name open",
+  { skip: process.platform === "win32" },
+  () => {
+    const binDir = mkdtempSync(join(tmpdir(), "flow-delta-smoke-gh-bin-"));
+    const logPath = join(binDir, "gh-calls.jsonl");
+    const fakeGh = join(binDir, "gh");
+    writeFileSync(
+      fakeGh,
+      `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+const args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(logPath)}, JSON.stringify(args) + "\\n");
+if (args[1] === "list") {
+  const pr = (number, isCrossRepository) => ({
+    number,
+    headRefName: "flow-delta-smoke/e2e-old",
+    baseRefName: "master",
+    isCrossRepository,
+  });
+  process.stdout.write(JSON.stringify([pr(7, false), pr(8, true)]));
+}
+`,
+      { mode: 0o755 },
+    );
+
+    const prevGhBin = process.env.GH_BIN;
+    process.env.GH_BIN = fakeGh;
+    try {
+      const closed = closeSupersededPullRequests({
+        githubRepo: "owner/repo",
+        branchPrefix: "flow-delta-smoke/e2e",
+        baseBranch: "master",
+        currentBranch: "flow-delta-smoke/e2e-new",
+      });
+      assert.deepEqual(
+        closed.map((pr) => pr.number),
+        [7],
+      );
+    } finally {
+      if (prevGhBin === undefined) {
+        delete process.env.GH_BIN;
+      } else {
+        process.env.GH_BIN = prevGhBin;
+      }
+    }
+
+    const calls = readFileSync(logPath, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as string[]);
+    assert.match(calls[0].join(" "), /--json number,headRefName,baseRefName,isCrossRepository,url/);
+    assert.deepEqual(
+      calls.slice(1).map((args) => args.slice(0, 3)),
+      [["pr", "close", "7"]],
+    );
+  },
+);

@@ -9,6 +9,7 @@ import {
   SMOKE_TARBALL_NAME,
   buildAndPackLocal,
   buildRepoGitIgnore,
+  buildSmokeReviewBody,
   cleanFlowDirectory,
   cleanFlexiPageDirectory,
   collectFlexiPageFixturePairs,
@@ -16,7 +17,10 @@ import {
   createBranch,
   ensureGitRepo,
   ensureRemote,
+  pruneLocalSmokeBranches,
   pushBranch,
+  readSmokePackageInfo,
+  selectSupersededReviews,
   stageAndCommit,
   stringValue,
   stringValueOptional,
@@ -103,6 +107,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     pushBranch(options.repoDir, options.remote, options.baseBranch);
 
     createBranch(options.repoDir, smokeBranch);
+    pruneLocalSmokeBranches(options.repoDir, options.branchPrefix, smokeBranch, options.baseBranch);
     cleanFlowDirectory(flowDir);
     cleanFlexiPageDirectory(flexiPageDir);
     writeText(join(options.repoDir, ".gitignore"), buildRepoGitIgnore());
@@ -113,9 +118,30 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     stageAndCommit(options.repoDir, smokeCommitMessage);
     pushBranch(options.repoDir, options.remote, smokeBranch);
 
+    const closedPrs = closeSupersededPullRequests({
+      githubRepo: options.githubRepo,
+      branchPrefix: options.branchPrefix,
+      baseBranch: options.baseBranch,
+      currentBranch: smokeBranch,
+    });
+    if (closedPrs.length > 0) {
+      console.log(`Closed superseded pull requests: ${closedPrs.map((pr) => `#${pr.number}`).join(", ")}`);
+    }
+
+    const reviewBody = buildSmokeReviewBody({
+      platform: "github",
+      fixtures: flowFixtures,
+      baseBranch: options.baseBranch,
+      branchPrefix: options.branchPrefix,
+      smokeBranch,
+      smokeRunId,
+      ...readSmokePackageInfo(ROOT),
+    });
+
     const prUrl = createPullRequest({
       repoDir: options.repoDir,
       title: smokeCommitMessage,
+      body: reviewBody,
       baseBranch: options.baseBranch,
       headBranch: smokeBranch,
     });
@@ -267,7 +293,77 @@ function ensureGithubRepo(repo: string): void {
   }
 }
 
-function createPullRequest(input: { repoDir: string; title: string; baseBranch: string; headBranch: string }): string {
+interface OpenPullRequest {
+  number: number;
+  headRefName: string;
+  baseRefName: string;
+  isCrossRepository: boolean;
+  url?: string;
+}
+
+export function closeSupersededPullRequests(input: {
+  githubRepo: string;
+  branchPrefix: string;
+  baseBranch: string;
+  currentBranch: string;
+}): OpenPullRequest[] {
+  const gh = resolveGhCommand();
+  const output = execFileSync(
+    gh,
+    [
+      "pr",
+      "list",
+      "--repo",
+      input.githubRepo,
+      "--state",
+      "open",
+      "--limit",
+      "200",
+      "--json",
+      "number,headRefName,baseRefName,isCrossRepository,url",
+    ],
+    {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  const openPrs = JSON.parse(output) as OpenPullRequest[];
+  // headRefName is unqualified, so a fork PR can carry a matching branch name.
+  const superseded = selectSupersededReviews(
+    openPrs
+      .filter((pr) => pr.isCrossRepository === false)
+      .map((pr) => ({ ...pr, headBranch: pr.headRefName, baseBranch: pr.baseRefName })),
+    input,
+  );
+  for (const pr of superseded) {
+    execFileSync(
+      gh,
+      [
+        "pr",
+        "close",
+        String(pr.number),
+        "--repo",
+        input.githubRepo,
+        "--comment",
+        `Superseded by ${input.currentBranch}.`,
+        "--delete-branch",
+      ],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+  }
+  return superseded;
+}
+
+function createPullRequest(input: {
+  repoDir: string;
+  title: string;
+  body: string;
+  baseBranch: string;
+  headBranch: string;
+}): string {
   const gh = resolveGhCommand();
   return execFileSync(
     gh,
@@ -277,7 +373,7 @@ function createPullRequest(input: { repoDir: string; title: string; baseBranch: 
       "--title",
       input.title,
       "--body",
-      "FlowDelta smoke/e2e demo",
+      input.body,
       "--base",
       input.baseBranch,
       "--head",

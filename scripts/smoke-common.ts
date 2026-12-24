@@ -181,9 +181,13 @@ function cleanMetadataDirectory(directory: string, suffix: string): void {
   }
 }
 
+export function smokeFlowName(fixture: FixturePair, index: number): string {
+  return safeFileName(`smoke-${String(index + 1).padStart(2, "0")}-${fixture.name}`);
+}
+
 export function writeFixtureFiles(flowDir: string, fixtures: FixturePair[], phase: "before" | "after"): void {
   fixtures.forEach((fixture, index) => {
-    const flowName = safeFileName(`smoke-${String(index + 1).padStart(2, "0")}-${fixture.name}`);
+    const flowName = smokeFlowName(fixture, index);
     const xml = phase === "before" ? fixture.before : fixture.after;
     const rewritten = renameFlowMetadata(xml, flowName);
     writeText(join(flowDir, `${flowName}.flow-meta.xml`), rewritten);
@@ -293,4 +297,116 @@ export function stringValueOptional(value: string | boolean | undefined): string
 
 export function writeText(path: string, content: string): void {
   writeFileSync(path, content, "utf8");
+}
+
+export interface SmokeReviewBodyInput {
+  platform: "github" | "gitlab";
+  fixtures: FixturePair[];
+  baseBranch: string;
+  branchPrefix: string;
+  smokeBranch: string;
+  smokeRunId: string;
+  packageName?: string;
+  packageVersion?: string;
+}
+
+export function readSmokePackageInfo(root = ROOT): { packageName?: string; packageVersion?: string } {
+  const pkgPath = join(root, "package.json");
+  if (!existsSync(pkgPath)) {
+    return {};
+  }
+  const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { name?: string; version?: string };
+  return {
+    packageName: typeof pkg.name === "string" ? pkg.name : undefined,
+    packageVersion: typeof pkg.version === "string" ? pkg.version : undefined,
+  };
+}
+
+export function buildSmokeReviewBody(input: SmokeReviewBodyInput): string {
+  const reviewLabel = input.platform === "github" ? "pull request" : "merge request";
+  const packageSummary =
+    input.packageName && input.packageVersion
+      ? `${input.packageName}@${input.packageVersion}`
+      : (input.packageName ?? input.packageVersion);
+
+  const lines = [
+    `Generated FlowDelta and FlexiPageDelta smoke run — do not merge this ${reviewLabel}.`,
+    "",
+    `- Run: \`${input.smokeRunId}\``,
+    `- Branch: \`${input.smokeBranch}\` → \`${input.baseBranch}\``,
+  ];
+  if (packageSummary) {
+    lines.push(`- Package: \`${packageSummary}\``);
+  }
+
+  lines.push("", "## Flow fixtures", "");
+  if (input.fixtures.length === 0) {
+    lines.push("_No flow fixtures collected._");
+  } else {
+    input.fixtures.forEach((fixture, index) => {
+      lines.push(`- \`${smokeFlowName(fixture, index)}\``);
+    });
+  }
+
+  lines.push(
+    "",
+    "## What to check",
+    "",
+    "- The FlowDelta sticky comment includes the `Resources (+/-/~)` column.",
+    "- The `modify_resources` row links to an HTML diff with the Resources tab and popover.",
+    "- The `modify_filter_logic` row reports one modified record-lookup node with no resource changes.",
+    "- The FlexiPageDelta sticky comment is posted with a working HTML diff link.",
+  );
+  if (input.platform === "github") {
+    lines.push("- Asserted FlowDelta rows include both hosted `View` links and GitHub `PR artifact` links.");
+  }
+
+  lines.push(
+    "",
+    "## Notes",
+    "",
+    `- Fixture "before" files are committed to \`${input.baseBranch}\` only when they change.`,
+    `- Earlier open smoke reviews for prefix \`${input.branchPrefix}-\` targeting \`${input.baseBranch}\` are closed as superseded by this run.`,
+  );
+
+  return lines.join("\n");
+}
+
+export function isSmokeBranch(branch: string, prefix: string): boolean {
+  return prefix.length > 0 && branch.startsWith(`${prefix}-`);
+}
+
+export function selectSupersededReviews<T extends { headBranch: string; baseBranch: string }>(
+  reviews: T[],
+  input: { branchPrefix: string; baseBranch: string; currentBranch?: string },
+): T[] {
+  return reviews.filter(
+    (review) =>
+      isSmokeBranch(review.headBranch, input.branchPrefix) &&
+      review.baseBranch === input.baseBranch &&
+      review.headBranch !== input.currentBranch,
+  );
+}
+
+export function pruneLocalSmokeBranches(
+  repoDir: string,
+  branchPrefix: string,
+  keepBranch: string,
+  baseBranch: string,
+): string[] {
+  const output = execFileSync("git", ["-C", repoDir, "branch", "--format=%(refname:short)"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const stale = output
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(
+      (branch) =>
+        branch.length > 0 && branch !== keepBranch && branch !== baseBranch && isSmokeBranch(branch, branchPrefix),
+    );
+  for (const branch of stale) {
+    execFileSync("git", ["-C", repoDir, "branch", "-D", branch], { stdio: "inherit" });
+  }
+  return stale;
 }
