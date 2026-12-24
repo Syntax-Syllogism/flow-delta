@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-24
+
+### Added
+
+- Report added, deleted, and modified flow resources across `formulas`, `constants`, `variables`, `choices`, `textTemplates`, `dynamicChoiceSets`, and `stages` in CLI summaries, compact Markdown/JSON (`flow-delta/compact@1`), `.diff.json`, HTML Artifacts (Resources tab and popover), and GitHub/GitLab CI comments
+- Treat resource-only changes as non-zero in CI reporters and add a `Resources (+/-/~)` column between `Flow Attributes` and `Diff`; existing `.diff.json` files without the three resource summary counts are accepted as `0`
+
+### Changed
+
+- Lower the minimum Node.js version from 24 to 22
+- Contributors are asked to open issues instead of pull requests
+
+### Fixed
+
+- Report a reordered `filters` list on an element whose `filterLogic` is numbered (for example `1 AND 2`), since the numbers refer to filters by position; filters under `and`, `or`, or no `filterLogic` are still sorted so a no-op save stays silent
+
+### Security
+
+- Patched vulnerable transitive dependencies
+
 ## [0.13.0] - 2026-12-16
 
 ### Added

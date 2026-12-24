@@ -39,7 +39,7 @@ await build({
   packages: "external",
   platform: "node",
   format: "esm",
-  target: "node24",
+  target: "node22",
   outdir: join(repoRoot, "dist"),
   entryNames: "[name]",
   banner: {

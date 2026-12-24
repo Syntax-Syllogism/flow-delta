@@ -1,5 +1,6 @@
 import type { GraphEdge, GraphModel, GraphNode, NodeType } from "../model/graph-model.ts";
 import { FLOW_HEADER_KEYS } from "../model/flow-header.ts";
+import { FLOW_RESOURCE_KINDS, type FlowResource, type FlowResourceKind } from "../model/flow-resources.ts";
 import { changeSummary, nodeSummary } from "../model/node-summary.ts";
 import { deepDiff, type PropertyChange } from "./deep-diff.ts";
 
@@ -43,6 +44,15 @@ export interface EdgeDiff {
   status: "added" | "deleted" | "unchanged" | "present";
 }
 
+export interface ResourceDiff {
+  kind: FlowResourceKind;
+  name: string;
+  status: "added" | "deleted" | "modified";
+  changes?: PropertyChange[];
+  before?: Record<string, unknown>;
+  after?: Record<string, unknown>;
+}
+
 export interface FlowDiff {
   flowName: string;
   summary: {
@@ -53,8 +63,12 @@ export interface FlowDiff {
     addedEdges: number;
     removedEdges: number;
     changedFlowAttributes: number;
+    addedResources: number;
+    removedResources: number;
+    modifiedResources: number;
   };
   flowChanges?: PropertyChange[];
+  resourceChanges?: ResourceDiff[];
   nodes: NodeDiff[];
   edges: EdgeDiff[];
   mode?: "diff" | "snapshot";
@@ -84,6 +98,7 @@ export function diffModel(oldModel: GraphModel, newModel: GraphModel): FlowDiff 
   });
   const edges = edgeIds.map((id) => classifyEdge(oldEdges.get(id), newEdges.get(id)));
   const flowChanges = diffFlowHeaders(oldModel, newModel);
+  const resourceChanges = diffResources(oldModel, newModel);
 
   const summary = {
     addedNodes: nodes.filter((node) => node.status === "added").length,
@@ -93,12 +108,16 @@ export function diffModel(oldModel: GraphModel, newModel: GraphModel): FlowDiff 
     addedEdges: edges.filter((edge) => edge.status === "added").length,
     removedEdges: edges.filter((edge) => edge.status === "deleted").length,
     changedFlowAttributes: flowChanges.length,
+    addedResources: resourceChanges.filter((resource) => resource.status === "added").length,
+    removedResources: resourceChanges.filter((resource) => resource.status === "deleted").length,
+    modifiedResources: resourceChanges.filter((resource) => resource.status === "modified").length,
   };
 
   return {
     flowName: selectFlowName(oldModel, newModel),
     summary,
     ...(flowChanges.length > 0 ? { flowChanges } : {}),
+    ...(resourceChanges.length > 0 ? { resourceChanges } : {}),
     nodes,
     edges,
   };
@@ -115,6 +134,9 @@ export function buildSnapshotDiff(model: GraphModel, snapshotMeta: SnapshotMeta)
       addedEdges: 0,
       removedEdges: 0,
       changedFlowAttributes: 0,
+      addedResources: 0,
+      removedResources: 0,
+      modifiedResources: 0,
     },
     nodes: model.nodes.map((node) => ({
       id: node.id,
@@ -139,6 +161,50 @@ function diffFlowHeaders(oldModel: GraphModel, newModel: GraphModel): PropertyCh
   const changes = deepDiff(oldModel.header, newModel.header);
   const order = new Map<string, number>(FLOW_HEADER_KEYS.map((key, index) => [key, index]));
   return changes.sort((left, right) => (order.get(left.path) ?? 999) - (order.get(right.path) ?? 999));
+}
+
+function diffResources(oldModel: GraphModel, newModel: GraphModel): ResourceDiff[] {
+  if (oldModel.resources === undefined || newModel.resources === undefined) {
+    return [];
+  }
+  const oldByKey = indexResources(oldModel.resources);
+  const newByKey = indexResources(newModel.resources);
+  const keys = new Set([...oldByKey.keys(), ...newByKey.keys()]);
+  const diffs: ResourceDiff[] = [];
+
+  for (const key of keys) {
+    const before = oldByKey.get(key);
+    const after = newByKey.get(key);
+    if (!before && after) {
+      diffs.push({ kind: after.kind, name: after.name, status: "added", after: after.properties });
+      continue;
+    }
+    if (before && !after) {
+      diffs.push({ kind: before.kind, name: before.name, status: "deleted", before: before.properties });
+      continue;
+    }
+    if (!before || !after) continue;
+    const changes = deepDiff(before.properties, after.properties);
+    if (changes.length === 0) continue;
+    diffs.push({
+      kind: after.kind,
+      name: after.name,
+      status: "modified",
+      changes,
+      before: before.properties,
+      after: after.properties,
+    });
+  }
+
+  const kindOrder = new Map<FlowResourceKind, number>(FLOW_RESOURCE_KINDS.map((kind, index) => [kind, index]));
+  return diffs.sort((left, right) => {
+    const byKind = (kindOrder.get(left.kind) ?? 999) - (kindOrder.get(right.kind) ?? 999);
+    return byKind !== 0 ? byKind : left.name.localeCompare(right.name);
+  });
+}
+
+function indexResources(resources: FlowResource[]): Map<string, FlowResource> {
+  return new Map(resources.map((resource) => [`${resource.kind}\0${resource.name}`, resource]));
 }
 
 function selectFlowName(oldModel: GraphModel, newModel: GraphModel): string {

@@ -14,12 +14,14 @@ ParsedFlow (from parser)
     ↓ (build-model.ts)
 GraphModel
     ├─ GraphNode[] (normalized)
-    └─ GraphEdge[] (with kind: normal | fault)
+    ├─ GraphEdge[] (with kind: normal | fault)
+    └─ FlowResource[] (optional, from raw XML)
 
     ↓ (diff-model.ts)
 FlowDiff
     ├─ NodeDiff[] (added/deleted/modified/unchanged/present)
-    └─ EdgeDiff[] (added/deleted/unchanged/present)
+    ├─ EdgeDiff[] (added/deleted/unchanged/present)
+    └─ ResourceDiff[] (added/deleted/modified, omitted when empty)
 ```
 
 ## GraphModel
@@ -31,8 +33,18 @@ interface GraphModel {
   flowName: string; // Metadata fullName when present, otherwise the label or "(unknown)"
   label: string; // Display label
   processType?: string; // Automation type (e.g., "Flow", "CloudFlow")
+  header?: FlowHeader; // Curated root scalar attributes when raw XML is available
+  resources?: FlowResource[]; // Extracted flow resources when raw XML is available
   nodes: GraphNode[]; // All nodes in the graph
   edges: GraphEdge[]; // All connections
+}
+
+type FlowResourceKind = "formula" | "constant" | "variable" | "choice" | "textTemplate" | "dynamicChoiceSet" | "stage";
+
+interface FlowResource {
+  kind: FlowResourceKind;
+  name: string; // Identity key (removed from properties)
+  properties: Record<string, unknown>; // Canonicalized properties, keeping description
 }
 ```
 
@@ -111,11 +123,25 @@ interface FlowDiff {
     addedEdges: number;
     removedEdges: number;
     changedFlowAttributes: number;
+    addedResources: number;
+    removedResources: number;
+    modifiedResources: number;
   };
+  flowChanges?: PropertyChange[];
+  resourceChanges?: ResourceDiff[];
   nodes: NodeDiff[];
   edges: EdgeDiff[];
   mode?: "diff" | "snapshot";
   snapshotMeta?: SnapshotMeta;
+}
+
+interface ResourceDiff {
+  kind: FlowResourceKind;
+  name: string;
+  status: "added" | "deleted" | "modified";
+  changes?: PropertyChange[]; // Modified only
+  before?: Record<string, unknown>; // Deleted, modified
+  after?: Record<string, unknown>; // Added, modified
 }
 
 interface SnapshotMeta {
@@ -201,6 +227,9 @@ Before diffing, `GraphNode.properties` are normalized in three steps:
    - `capabilityTypes`, `choiceReferences`, `dataTypeMappings`, `filters`, `inputParameters`, `outputParameters`, `processMetadataValues`
    - Order-insensitive collections don't produce false diffs.
    - Array keys not in this list stay positional (for example decision rules and assignment items).
+   - `filters` are the exception within that list: when the containing object's `filterLogic` is present and anything other than `and` or `or` (for example `1 AND 2`), they keep document order so a reorder is reported. This applies to elements and flow resources.
+
+For flow resources (`src/model/flow-resources.ts`), singleton root collections and nested `filters`, `outputAssignments`, and `processMetadataValues` are normalized to arrays before `stripNodeProperties` runs with `topLevel = false`. `name` is deleted from `properties` while `description` and other fields are preserved. If either model has `resources === undefined`, `diffModel` reports no resource changes.
 
 ## Common property shapes
 

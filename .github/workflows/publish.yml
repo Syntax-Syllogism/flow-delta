@@ -9,7 +9,6 @@ on:
     branches: [release]
 
 permissions:
-  id-token: write
   contents: read
 
 concurrency:
@@ -17,18 +16,72 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Publish npm package
+  build:
+    name: Build npm package
     # The release branch is pushed to both the private origin and the public
     # mirror, so without this guard the private repository also tries to
     # publish and fails on every release — it has no trusted-publisher claim,
     # and the version has already been taken by the mirror's successful run.
     if: github.repository == 'Syntax-Syllogism/flow-delta'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      tarball: ${{ steps.pack.outputs.tarball }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm run test
+
+      - name: Pack tarball
+        id: pack
+        run: |
+          npm pack
+          set -- *.tgz
+          if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+            echo "::error::Expected exactly one tarball, found $#"
+            exit 1
+          fi
+          echo "tarball=$1" >> "$GITHUB_OUTPUT"
+
+      - name: Upload tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: ${{ steps.pack.outputs.tarball }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish npm package
+    needs: build
+    if: github.repository == 'Syntax-Syllogism/flow-delta'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Download tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
 
       # Node 24, not 22: OIDC trusted publishing needs npm >= 11.5.1, but that
       # is not sufficient on its own — many reports (npm/cli#8730) show the OIDC
@@ -41,10 +94,9 @@ jobs:
       # handshake entirely, surfacing as a 404 on publish (npm/cli#8730). The
       # default registry is already registry.npmjs.org, so it is not needed.
       - name: Set up Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          cache: npm
 
       # Activate a clean npm via corepack rather than `npm install -g npm@11.21.2`:
       # the Node toolcache occasionally ships a broken bundled npm whose internal
@@ -63,14 +115,7 @@ jobs:
             exit 1
           fi
 
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build
-        run: npm run build
-
-      - name: Test
-        run: npm run test
-
       - name: Publish to npm
-        run: npm publish --access public --provenance
+        env:
+          TARBALL: ${{ needs.build.outputs.tarball }}
+        run: npm publish "./$TARBALL" --access public --provenance --ignore-scripts

@@ -9,9 +9,10 @@ on:
 jobs:
   docs:
     if: github.repository == 'Syntax-Syllogism/flow-delta' && github.ref == 'refs/heads/release'
-    uses: Syntax-Syllogism/workflows/.github/workflows/docs-publish.yml@workflows/v1
+    uses: Syntax-Syllogism/workflows/.github/workflows/docs-publish.yml@4f6fb90bbccb155e5e881187af7b79caa2ef3256 # workflows/v3
     with:
       tool_slug: "flow-delta"
       public_repo: "Syntax-Syllogism/flow-delta"
       site_repo: "Syntax-Syllogism/Syntax-Syllogism.github.io"
-    secrets: inherit
+    secrets:
+      SITE_PAGES_TOKEN: ${{ secrets.SITE_PAGES_TOKEN }}

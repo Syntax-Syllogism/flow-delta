@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { pathToFileURL } from "node:url";
-import { test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildComment,
@@ -30,6 +30,9 @@ test("buildComment renders a marker, table, escaped flow names, and commit foote
         addedEdges: 3,
         removedEdges: 4,
         changedFlowAttributes: 0,
+        addedResources: 0,
+        removedResources: 0,
+        modifiedResources: 0,
       },
       artifactUrl: "https://example.test/one",
     },
@@ -42,6 +45,9 @@ test("buildComment renders a marker, table, escaped flow names, and commit foote
         addedEdges: 0,
         removedEdges: 1,
         changedFlowAttributes: 0,
+        addedResources: 0,
+        removedResources: 0,
+        modifiedResources: 0,
       },
       artifactUrl: "https://example.test/two",
     },
@@ -51,14 +57,17 @@ test("buildComment renders a marker, table, escaped flow names, and commit foote
 
   assert.match(comment, /^<!-- FlowDelta:report -->/);
   assert.match(comment, /## 🔍 FlowDelta — 2 flows changed/);
-  assert.match(comment, /\| Flow \| Nodes \(\+\/-\/~\) \| Edges \(\+\/-\) \| Flow Attributes \(\+\/-\/~\) \| Diff \|/);
   assert.match(
     comment,
-    /TA \\| Case \\| InsertAuroraTag \| \+1 \/ −0 \/ ~2 \| \+3 \/ −4 \| \+0 \/ −0 \/ ~0 \| \[View\]\(https:\/\/example\.test\/one\) \|/,
+    /\| Flow \| Nodes \(\+\/-\/~\) \| Edges \(\+\/-\) \| Flow Attributes \(\+\/-\/~\) \| Resources \(\+\/-\/~\) \| Diff \|/,
   );
   assert.match(
     comment,
-    /Another Flow \| \+0 \/ −1 \/ ~0 \| \+0 \/ −1 \| \+0 \/ −0 \/ ~0 \| \[View\]\(https:\/\/example\.test\/two\) \|/,
+    /TA \\| Case \\| InsertAuroraTag \| \+1 \/ −0 \/ ~2 \| \+3 \/ −4 \| \+0 \/ −0 \/ ~0 \| \+0 \/ −0 \/ ~0 \| \[View\]\(https:\/\/example\.test\/one\) \|/,
+  );
+  assert.match(
+    comment,
+    /Another Flow \| \+0 \/ −1 \/ ~0 \| \+0 \/ −1 \| \+0 \/ −0 \/ ~0 \| \+0 \/ −0 \/ ~0 \| \[View\]\(https:\/\/example\.test\/two\) \|/,
   );
   assert.match(comment, /Commit: `abcdef1`/);
 });
@@ -79,6 +88,9 @@ test("buildComment shows a Flow Attributes count when nodes and edges are unchan
         addedEdges: 0,
         removedEdges: 0,
         changedFlowAttributes: 1,
+        addedResources: 0,
+        removedResources: 0,
+        modifiedResources: 0,
       },
       flowChanges: [{ path: "status", before: "Active", after: "Draft" }],
       artifactUrl: "https://example.test/header",
@@ -87,7 +99,7 @@ test("buildComment shows a Flow Attributes count when nodes and edges are unchan
 
   assert.match(
     comment,
-    /Header Only \| \+0 \/ −0 \/ ~0 \| \+0 \/ −0 \| \+0 \/ −0 \/ ~1 \| \[View\]\(https:\/\/example\.test\/header\) \|/,
+    /Header Only \| \+0 \/ −0 \/ ~0 \| \+0 \/ −0 \| \+0 \/ −0 \/ ~1 \| \+0 \/ −0 \/ ~0 \| \[View\]\(https:\/\/example\.test\/header\) \|/,
   );
 });
 
@@ -102,6 +114,9 @@ test("buildComment defaults the Flow Attributes count to 0 when there are no flo
         addedEdges: 0,
         removedEdges: 0,
         changedFlowAttributes: 0,
+        addedResources: 0,
+        removedResources: 0,
+        modifiedResources: 0,
       },
       artifactUrl: "https://example.test/nodes-only",
     },
@@ -109,23 +124,27 @@ test("buildComment defaults the Flow Attributes count to 0 when there are no flo
 
   assert.match(
     comment,
-    /Nodes Only \| \+1 \/ −0 \/ ~0 \| \+0 \/ −0 \| \+0 \/ −0 \/ ~0 \| \[View\]\(https:\/\/example\.test\/nodes-only\) \|/,
+    /Nodes Only \| \+1 \/ −0 \/ ~0 \| \+0 \/ −0 \| \+0 \/ −0 \/ ~0 \| \+0 \/ −0 \/ ~0 \| \[View\]\(https:\/\/example\.test\/nodes-only\) \|/,
   );
 });
 
-test("isZeroSummary treats flow-level attributes as changes", () => {
-  assert.equal(
-    isZeroSummary({
-      addedNodes: 0,
-      removedNodes: 0,
-      modifiedNodes: 0,
-      unchangedNodes: 3,
-      addedEdges: 0,
-      removedEdges: 0,
-      changedFlowAttributes: 1,
-    }),
-    false,
-  );
+test("isZeroSummary treats flow-level attributes and resources as changes", () => {
+  const zero = {
+    addedNodes: 0,
+    removedNodes: 0,
+    modifiedNodes: 0,
+    addedEdges: 0,
+    removedEdges: 0,
+    changedFlowAttributes: 0,
+    addedResources: 0,
+    removedResources: 0,
+    modifiedResources: 0,
+  };
+  assert.equal(isZeroSummary(zero), true);
+  assert.equal(isZeroSummary({ ...zero, changedFlowAttributes: 1 }), false);
+  assert.equal(isZeroSummary({ ...zero, addedResources: 1 }), false);
+  assert.equal(isZeroSummary({ ...zero, removedResources: 1 }), false);
+  assert.equal(isZeroSummary({ ...zero, modifiedResources: 1 }), false);
 });
 
 test("loadArtifactUrls and resolveArtifactUrl use manifest URLs with fallback", () => {
@@ -188,10 +207,26 @@ test("findStickyNote matches by marker only when no author id is given", () => {
   assert.equal(findStickyNote(notes, "<!-- FlowDelta:report -->")?.id, 2);
 });
 
-test("package metadata keeps the published bins and build artifacts aligned", async () => {
-  await import(pathToFileURL(join(process.cwd(), "scripts/build.mjs")).href);
+const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
-  const packageJson = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as {
+function tempBuildRoot(t: TestContext): string {
+  const root = mkdtempSync(join(tmpdir(), "flow-delta-build-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "scripts"));
+  copyFileSync(join(repoRoot, "scripts/build.mjs"), join(root, "scripts/build.mjs"));
+  copyFileSync(join(repoRoot, "package.json"), join(root, "package.json"));
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  symlinkSync(join(repoRoot, "src"), join(root, "src"), linkType);
+  symlinkSync(join(repoRoot, "skills"), join(root, "skills"), linkType);
+  symlinkSync(join(repoRoot, "node_modules"), join(root, "node_modules"), linkType);
+  return root;
+}
+
+test("package metadata keeps the published bins and build artifacts aligned", async (t) => {
+  const buildRoot = tempBuildRoot(t);
+  await import(pathToFileURL(join(buildRoot, "scripts/build.mjs")).href);
+
+  const packageJson = JSON.parse(readFileSync(join(buildRoot, "package.json"), "utf8")) as {
     bin?: Record<string, string>;
     files?: string[];
   };
@@ -208,9 +243,9 @@ test("package metadata keeps the published bins and build artifacts aligned", as
   assert.ok(packageJson.files?.includes("LICENSE"));
   assert.ok(packageJson.files?.includes("LICENSE-APACHE"));
 
-  const cliBundle = readFileSync(join(process.cwd(), "dist", "cli.js"), "utf8");
-  const gitlabBundle = readFileSync(join(process.cwd(), "dist", "gitlab-report.js"), "utf8");
-  const githubBundle = readFileSync(join(process.cwd(), "dist", "github-report.js"), "utf8");
+  const cliBundle = readFileSync(join(buildRoot, "dist", "cli.js"), "utf8");
+  const gitlabBundle = readFileSync(join(buildRoot, "dist", "gitlab-report.js"), "utf8");
+  const githubBundle = readFileSync(join(buildRoot, "dist", "github-report.js"), "utf8");
   assert.ok(cliBundle.startsWith("#!/usr/bin/env node"));
   assert.ok(gitlabBundle.startsWith("#!/usr/bin/env node"));
   assert.ok(githubBundle.startsWith("#!/usr/bin/env node"));
@@ -219,9 +254,9 @@ test("package metadata keeps the published bins and build artifacts aligned", as
   const logs: string[] = [];
   console.log = (...args: unknown[]) => logs.push(args.join(" "));
   try {
-    const { main: cliMain } = await import(pathToFileURL(join(process.cwd(), "dist", "cli.js")).href);
-    const { main: gitlabMain } = await import(pathToFileURL(join(process.cwd(), "dist", "gitlab-report.js")).href);
-    const { main: githubMain } = await import(pathToFileURL(join(process.cwd(), "dist", "github-report.js")).href);
+    const { main: cliMain } = await import(pathToFileURL(join(buildRoot, "dist", "cli.js")).href);
+    const { main: gitlabMain } = await import(pathToFileURL(join(buildRoot, "dist", "gitlab-report.js")).href);
+    const { main: githubMain } = await import(pathToFileURL(join(buildRoot, "dist", "github-report.js")).href);
     await cliMain(["--help"]);
     await gitlabMain(["--help"]);
     await githubMain(["--help"]);
@@ -234,16 +269,17 @@ test("package metadata keeps the published bins and build artifacts aligned", as
   assert.ok(logs.some((line) => line.includes("flow-delta-github --in")));
 });
 
-test("published bins execute through npm-style symlinks", async () => {
-  await import(pathToFileURL(join(process.cwd(), "scripts/build.mjs")).href);
+test("published bins execute through npm-style symlinks", async (t) => {
+  const buildRoot = tempBuildRoot(t);
+  await import(pathToFileURL(join(buildRoot, "scripts/build.mjs")).href);
 
   const binDir = mkdtempSync(join(tmpdir(), "flow-delta-bin-"));
   const cliBin = join(binDir, "flow-delta");
   const gitlabBin = join(binDir, "flow-delta-gitlab");
   const githubBin = join(binDir, "flow-delta-github");
-  linkBin(join(process.cwd(), "dist", "cli.js"), cliBin);
-  linkBin(join(process.cwd(), "dist", "gitlab-report.js"), gitlabBin);
-  linkBin(join(process.cwd(), "dist", "github-report.js"), githubBin);
+  linkBin(join(buildRoot, "dist", "cli.js"), cliBin);
+  linkBin(join(buildRoot, "dist", "gitlab-report.js"), gitlabBin);
+  linkBin(join(buildRoot, "dist", "github-report.js"), githubBin);
 
   assert.match(execFileSync(process.execPath, [cliBin, "--help"], { encoding: "utf8" }), /flow-delta --old/);
   assert.match(execFileSync(process.execPath, [gitlabBin, "--help"], { encoding: "utf8" }), /flow-delta-gitlab --in/);
@@ -336,6 +372,95 @@ test("reporters skip invalid and other-product diffs in shared output", (t) => {
     );
   }
   assert.ok(pageWarnings.every((message) => !message.includes("page-noop.diff.json")));
+});
+
+test("readResults accepts 0.13.0 diff files without resource counts and reports resource-only diffs", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "flow-delta-legacy-report-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const warning = t.mock.method(console, "warn", () => {});
+  writeFileSync(
+    join(directory, "legacy.diff.json"),
+    JSON.stringify({
+      flowName: "Legacy Flow",
+      summary: {
+        addedNodes: 1,
+        removedNodes: 0,
+        modifiedNodes: 0,
+        addedEdges: 0,
+        removedEdges: 0,
+        changedFlowAttributes: 0,
+      },
+    }),
+  );
+  writeFileSync(
+    join(directory, "resource-only.diff.json"),
+    JSON.stringify({
+      flowName: "Resource Only",
+      summary: {
+        addedNodes: 0,
+        removedNodes: 0,
+        modifiedNodes: 0,
+        addedEdges: 0,
+        removedEdges: 0,
+        changedFlowAttributes: 0,
+        addedResources: 0,
+        removedResources: 0,
+        modifiedResources: 1,
+      },
+    }),
+  );
+  writeFileSync(
+    join(directory, "bad-resource.diff.json"),
+    JSON.stringify({
+      flowName: "Bad Resource",
+      summary: {
+        addedNodes: 1,
+        removedNodes: 0,
+        modifiedNodes: 0,
+        addedEdges: 0,
+        removedEdges: 0,
+        changedFlowAttributes: 0,
+        modifiedResources: "1",
+      },
+    }),
+  );
+
+  const results = readResults(directory).sort((a, b) => a.stem.localeCompare(b.stem));
+  assert.deepEqual(
+    results.map(({ stem, summary }) => ({ stem, summary })),
+    [
+      {
+        stem: "legacy",
+        summary: {
+          addedNodes: 1,
+          removedNodes: 0,
+          modifiedNodes: 0,
+          addedEdges: 0,
+          removedEdges: 0,
+          changedFlowAttributes: 0,
+          addedResources: 0,
+          removedResources: 0,
+          modifiedResources: 0,
+        },
+      },
+      {
+        stem: "resource-only",
+        summary: {
+          addedNodes: 0,
+          removedNodes: 0,
+          modifiedNodes: 0,
+          addedEdges: 0,
+          removedEdges: 0,
+          changedFlowAttributes: 0,
+          addedResources: 0,
+          removedResources: 0,
+          modifiedResources: 1,
+        },
+      },
+    ],
+  );
+  assert.equal(warning.mock.callCount(), 1);
+  assert.match(String(warning.mock.calls[0].arguments[0]), /bad-resource\.diff\.json/);
 });
 
 test("reporters resolve explicit input, product overrides, Flow legacy override, then defaults", () => {

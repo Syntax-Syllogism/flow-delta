@@ -9,7 +9,7 @@ The package ships a second binary, `flow-delta-gitlab`, for merge-request report
 
 ## Sample pipeline
 
-[`examples/gitlab-ci.yml`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.13.0/examples/gitlab-ci.yml) is the supported recipe. It:
+[`examples/gitlab-ci.yml`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.0/examples/gitlab-ci.yml) is the supported recipe. It:
 
 - runs on merge-request pipelines only;
 - sets `GIT_DEPTH: 0` so the base SHA is available;
@@ -35,7 +35,7 @@ Use `$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA` instead. GitLab sets it to the real so
 
 To check which style a project uses, print the variables in the job. `$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA` is non-empty, and differs from `$CI_COMMIT_SHA`, exactly when merged results or merge trains are in use.
 
-The smoke harness, [`scripts/smoke-gitlab.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.13.0/scripts/smoke-gitlab.ts), uses the same shape. It seeds a dedicated sample repo, pushes a base `master` branch and a smoke/e2e feature branch, and opens the MR. It uses `git` and [`glab`](https://docs.gitlab.com/cli/), so `glab auth status` must succeed for the target GitLab host before you run it.
+The smoke harness, [`scripts/smoke-gitlab.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.0/scripts/smoke-gitlab.ts), uses the same shape. It seeds a dedicated sample repo, pushes a base `master` branch and a smoke/e2e feature branch, and opens the MR. It uses `git` and [`glab`](https://docs.gitlab.com/cli/), so `glab auth status` must succeed for the target GitLab host before you run it.
 
 ```bash
 npm run smoke:gitlab -- --remote-url <gitlab-repo-url>
@@ -77,15 +77,16 @@ The sticky comment starts with a hidden marker, so the next run can find and upd
 Then comes a short summary header, one row per changed flow, and a `View` link to that flow's interactive HTML. The table columns are:
 
 ```md
-| Flow | Nodes (+/-/~) | Edges (+/-) | Flow Attributes (+/-/~) | Diff |
+| Flow | Nodes (+/-/~) | Edges (+/-) | Flow Attributes (+/-/~) | Resources (+/-/~) | Diff |
 ```
 
 - Node counts cover added, removed, and modified nodes.
 - Edge counts cover added and removed edges. Edges have no modified state.
 - Flow Attributes is a `+0 / -0 / ~N` count of flow-root property changes, such as `status`, `apiVersion`, or `runInMode`. Header fields always exist, so additions and removals are always `0`.
+- Resources counts added, removed, and modified flow resources across `formulas`, `constants`, `variables`, `choices`, `textTemplates`, `dynamicChoiceSets`, and `stages`.
 - The artifact URL points at the job-artifact browse route under `CI_PROJECT_URL`.
 
-To preview the Markdown for a before and after pair without the full smoke harness (no tarball build, no sample repo, no push), use [`scripts/preview-comment.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.13.0/scripts/preview-comment.ts):
+To preview the Markdown for a before and after pair without the full smoke harness (no tarball build, no sample repo, no push), use [`scripts/preview-comment.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.0/scripts/preview-comment.ts):
 
 ```bash
 npm run preview:comment -- --product flow \
@@ -95,7 +96,7 @@ npm run preview:comment -- --product flow \
 
 Pass `--product flexipage` with `*.flexipage-meta.xml` files to preview the FlexiPageDelta comment. Repeat `--old` and `--new` in pairs to get several rows in one comment. `--commit-sha` and `--artifact-url-base` are optional.
 
-When no `.diff.json` has a non-zero summary, both FlowDelta and FlexiPageDelta replace an existing sticky comment with an empty-state message and the current commit SHA when available. They create a sticky comment only when there are changes. `summary.changedFlowAttributes` counts toward that check, so a change to only a flow-root attribute is still reported.
+When no `.diff.json` has a non-zero summary, both FlowDelta and FlexiPageDelta replace an existing sticky comment with an empty-state message and the current commit SHA when available. They create a sticky comment only when there are changes. `summary.changedFlowAttributes`, `summary.addedResources`, `summary.removedResources`, and `summary.modifiedResources` all count toward that check, so a header-only or resource-only change is still reported. Older `.diff.json` files without the three resource count keys are accepted with those counts treated as `0`.
 
 ## What the reporter does
 
@@ -112,7 +113,7 @@ A third binary, `flow-delta-github`, brings the same reporting to GitHub pull re
 
 ### Sample workflow
 
-[`examples/github-actions.yml`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.13.0/examples/github-actions.yml) is the supported recipe. It:
+[`examples/github-actions.yml`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.0/examples/github-actions.yml) is the supported recipe. It:
 
 - runs on `pull_request`;
 - grants `permissions: { contents: read, pull-requests: write }`;
@@ -198,19 +199,19 @@ This gives you a stable base URL, and it's what the demo uses. CI uploads to R2 
 ${ARTIFACT_BASE_URL}/${GITHUB_REPOSITORY}/${PR}/${GITHUB_SHA}/${stem}.html?exp=<unixSeconds>&sig=<hmac>
 ```
 
-The HMAC is SHA-256 over `${key}:${exp}`, using `ARTIFACT_HMAC_KEY`. The Worker template in [`examples/cloudflare-worker/`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.13.0/examples/cloudflare-worker/) recomputes the signature, rejects expired or tampered links, reads the object through its R2 binding, and streams it with `content-type: text/html`.
+The HMAC is SHA-256 over `${key}:${exp}`, using `ARTIFACT_HMAC_KEY`. The Worker template in [`examples/cloudflare-worker/`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.0/examples/cloudflare-worker/) recomputes the signature, rejects expired or tampered links, reads the object through its R2 binding, and streams it with `content-type: text/html`.
 
 One-time setup:
 
 1. Install and sign in to Wrangler: `npm i -g wrangler && wrangler login`.
-2. Copy [`examples/cloudflare-worker/`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.13.0/examples/cloudflare-worker/), set `bucket_name` in `wrangler.toml`, and deploy it.
+2. Copy [`examples/cloudflare-worker/`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.0/examples/cloudflare-worker/), set `bucket_name` in `wrangler.toml`, and deploy it.
 3. Set the required Worker secret with `wrangler secret put ARTIFACT_HMAC_KEY`. Until configured, the Worker returns HTTP 503 without reading R2.
 4. Add the GitHub secrets `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `ARTIFACT_HMAC_KEY` (the same HMAC value).
 5. Add the GitHub variable `ARTIFACT_BASE_URL` with the Worker URL.
 
 The example workflow publishes under the key `${GITHUB_REPOSITORY}/${{ github.event.number }}/$GITHUB_SHA/${stem}.html`, so reruns and stale PRs don't collide. It always keeps the default `actions/upload-artifact` step as a fallback that needs no infrastructure.
 
-The GitHub smoke harness, [`scripts/smoke-github.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.13.0/scripts/smoke-github.ts), creates or reuses `Syntax-Syllogism/flow-delta-example`, seeds fixture "before" files on `main`, pushes fixture "after" files to a smoke branch, writes the Worker-backed workflow, and opens the PR with `gh pr create`. It assumes the repo secrets and the Worker already exist. Those one-time owner setup steps aren't automated on purpose.
+The GitHub smoke harness, [`scripts/smoke-github.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.0/scripts/smoke-github.ts), creates or reuses `Syntax-Syllogism/flow-delta-example`, seeds fixture "before" files on `main`, pushes fixture "after" files to a smoke branch, writes the Worker-backed workflow, and opens the PR with `gh pr create`. It assumes the repo secrets and the Worker already exist. Those one-time owner setup steps aren't automated on purpose.
 
 `test/report-core.test.ts` and `test/github-report.test.ts` cover the helper functions and the API orchestration.
 

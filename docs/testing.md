@@ -27,7 +27,7 @@ The exit code is the gate. It runs before build and tests in `prepublishOnly`, a
 - `test/parser.test.ts`: the vendored parser's own suite, ported to `node:test`. It shows the Apache-2.0 parser behaves the same under Node. See [vendoring.md](vendoring.md).
 - `test/org-flow.test.ts`: offline org-mode coverage. Tooling version parsing, exact retrieve-path resolution, token-leak protection, picker formatting and defaults, dispatch, error mapping, and non-TTY behavior.
 - `test/org-sfd.test.ts`: offline coverage of the `sfd` path and the `sf`/`sfd` choice. `FLOW_DELTA_SF_CLI` parsing, sfd query and retrieve parity with `sf`, auto fallback and forced-`sfd` errors, `sf`-only mode, debug fallback reasons, and discarding partial sfd retrieves before the `sf` retry.
-- `test/semantic-diff.test.ts`: the core of FlowDelta. Canonicalization, flow-header extraction, `deepDiff` paths, node/edge/header classification, edge-id rules, the HTML render, the CLI in file, git, org, and as-built snapshot modes, and the real before/after fixture assertions.
+- `test/semantic-diff.test.ts`: the core of FlowDelta. Canonicalization, flow-header and flow-resource extraction, `deepDiff` paths, node/edge/header/resource classification, edge-id rules, the HTML render (including the Resources popover and escaping), the CLI in file, git, org, and as-built snapshot modes, and the real before/after fixture assertions.
 - `test/metadata-io.test.ts`: the shared metadata and Git IO contract. Literal and supported glob matching, separator normalization, union and changed-only discovery, deterministic paths, and Git error handling.
 - `test/report-core.test.ts`: the reporting core shared by both products and both CI platforms (`buildComment`, the vocabulary-driven builder, `isZeroSummary`, `findStickyNote`). Also the package, bin, and build smoke checks for all six published binaries.
 - `test/gitlab-report.test.ts`: GitLab reporting. The artifact-URL scheme and the sticky-note `upsertComment` behavior (list, then PUT or POST).
@@ -39,7 +39,7 @@ The exit code is the gate. It runs before build and tests in `prepublishOnly`, a
 - `test/sync-example-version.test.ts`: the release version sync, which must update the single `^major.minor` FlowDelta pin in both `examples/github-actions.yml` and `examples/gitlab-ci.yml`.
 - `test/smoke-common.test.ts`: the shared smoke-harness helpers used by both the GitLab and GitHub smoke scripts (for example `renameFlowMetadata` and `stageAndCommit`).
 - `test/smoke-github.test.ts`: the GitHub smoke entrypoint and generated workflow, including both Flow and FlexiPage diff and report pipelines.
-- `docs-site/test/docs-site.test.mjs`: the documentation site's own suite, run by `npm test` in `docs-site/` (and by its `npm run build`). It covers `llms.txt`, README as the site index, rewritten links, and pinned source URLs. See [docs-site.md](docs-site.md).
+- `docs-site/test/docs-site.test.mjs`: the documentation site's own suite, run by `npm test` in `docs-site/` (and by its `npm run build`). It covers `llms.txt`, README as the site index, rewritten links, pinned source URLs, the favicon, and self-hosted fonts (no Google Fonts references). See [docs-site.md](docs-site.md).
 
 ## Rendered-artifact DOM harness
 

@@ -168,11 +168,13 @@ As-built mode prints an inventory instead:
 My_Flow: 12 elements, 11 connectors
 ```
 
-When curated flow-root attributes changed, the line gets a suffix:
+When curated flow-root attributes or flow resources changed, the line gets a suffix:
 
 ```
-My_Flow: nodes 0 added, 0 deleted, 0 modified; edges 0 added, 0 deleted; flow attributes: 1 changed (status)
+My_Flow: nodes 0 added, 0 deleted, 0 modified; edges 0 added, 0 deleted; flow attributes: 1 changed (status); resources: 2 changed (formula DueDate, variable IsReady)
 ```
+
+Each suffix appears only when that category has changes.
 
 After the run, the CLI prints the absolute output directory, for example `Artifacts written to C:\path\to\flow-delta-out`.
 
@@ -181,7 +183,7 @@ Failures don't spread. In git mode, if one flow fails to parse, the CLI logs an 
 ## Output for scripts and agents (`--format`)
 
 `--format md` prints a Markdown change report for comparisons and an [execution outline](#explain-a-flow) for as-built snapshots.
-`--format json` prints a single JSON document using the `flow-delta/compact@1` schema, including when Git mode finds multiple flows or no changes.
+`--format json` prints a single JSON document using the `flow-delta/compact@1` schema, including when Git mode finds multiple flows or no changes. Each flow carries `flowChanges` and `resourceChanges` next to `nodes` and `edges`, and its `summary` includes the resource counts, so a change to flow resources alone has empty `nodes` and `edges`.
 Both formats work with file, Git, org, and as-built inputs. As-built JSON includes every element and connector in the snapshot.
 Use Markdown for reading and the versioned JSON schema for parsing.
 

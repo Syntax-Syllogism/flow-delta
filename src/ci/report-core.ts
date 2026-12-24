@@ -13,6 +13,15 @@ const flowSummaryKeys = [
   "addedEdges",
   "removedEdges",
   "changedFlowAttributes",
+  "addedResources",
+  "removedResources",
+  "modifiedResources",
+] as const satisfies readonly (keyof FlowDiff["summary"])[];
+
+const optionalFlowSummaryKeys = [
+  "addedResources",
+  "removedResources",
+  "modifiedResources",
 ] as const satisfies readonly (keyof FlowDiff["summary"])[];
 
 const pageSummaryKeys = [
@@ -64,11 +73,11 @@ export function buildComment(results: FlowResult[], opts: CommentOptions = {}): 
       marker: DEFAULT_MARKER,
       heading: (count) => `## 🔍 FlowDelta — ${count} ${pluralize(count, "flow")} changed`,
       empty: "_No Flow changes in this MR._",
-      columns: "| Flow | Nodes (+/-/~) | Edges (+/-) | Flow Attributes (+/-/~) | Diff |",
-      separator: "| --- | ---: | ---: | ---: | --- |",
+      columns: "| Flow | Nodes (+/-/~) | Edges (+/-) | Flow Attributes (+/-/~) | Resources (+/-/~) | Diff |",
+      separator: "| --- | ---: | ---: | ---: | ---: | --- |",
       sortName: (result) => result.flowName,
       row: (result) => {
-        return `| ${escapeTableCell(result.flowName)} | +${result.summary.addedNodes} / −${result.summary.removedNodes} / ~${result.summary.modifiedNodes} | +${result.summary.addedEdges} / −${result.summary.removedEdges} | +0 / −0 / ~${result.summary.changedFlowAttributes} | ${diffLinks(result)} |`;
+        return `| ${escapeTableCell(result.flowName)} | +${result.summary.addedNodes} / −${result.summary.removedNodes} / ~${result.summary.modifiedNodes} | +${result.summary.addedEdges} / −${result.summary.removedEdges} | +0 / −0 / ~${result.summary.changedFlowAttributes} | +${result.summary.addedResources} / −${result.summary.removedResources} / ~${result.summary.modifiedResources} | ${diffLinks(result)} |`;
       },
     },
     opts,
@@ -76,14 +85,19 @@ export function buildComment(results: FlowResult[], opts: CommentOptions = {}): 
 }
 
 export function readResults(inputDir: string): Array<Omit<FlowResult, keyof DiffLinks> & { stem: string }> {
-  return readReportDiffs(inputDir, "flowName", flowSummaryKeys, "FlowDelta")
-    .filter(({ diff }) => !isZeroSummary(diff.summary))
+  return readReportDiffs(inputDir, "flowName", flowSummaryKeys, "FlowDelta", optionalFlowSummaryKeys)
     .map(({ diff, stem }) => ({
       flowName: diff.flowName,
-      summary: diff.summary,
+      summary: {
+        ...diff.summary,
+        addedResources: diff.summary.addedResources ?? 0,
+        removedResources: diff.summary.removedResources ?? 0,
+        modifiedResources: diff.summary.modifiedResources ?? 0,
+      },
       flowChanges: diff.flowChanges as FlowDiff["flowChanges"],
       stem,
-    }));
+    }))
+    .filter(({ summary }) => !isZeroSummary(summary));
 }
 
 function readReportDiffs<Name extends string, Key extends string>(
@@ -91,6 +105,7 @@ function readReportDiffs<Name extends string, Key extends string>(
   nameKey: Name,
   summaryKeys: readonly Key[],
   product: string,
+  optionalSummaryKeys: readonly Key[] = [],
 ) {
   const suffix = ".diff.json";
   return readdirSync(inputDir)
@@ -105,7 +120,7 @@ function readReportDiffs<Name extends string, Key extends string>(
         console.warn(`Skipping ${path}: invalid JSON.`);
         return [];
       }
-      if (!isReportDiff(diff, nameKey, summaryKeys)) {
+      if (!isReportDiff(diff, nameKey, summaryKeys, optionalSummaryKeys)) {
         console.warn(`Skipping ${path}: expected a ${product} diff document.`);
         return [];
       }
@@ -117,10 +132,13 @@ function isReportDiff<Name extends string, Key extends string>(
   diff: unknown,
   nameKey: Name,
   summaryKeys: readonly Key[],
+  optionalSummaryKeys: readonly Key[] = [],
 ): diff is Record<string, unknown> & Record<Name, string> & { summary: Record<Key, number> } {
   if (!isRecord(diff) || typeof diff[nameKey] !== "string" || !isRecord(diff.summary)) return false;
   const summary = diff.summary;
+  const optional = new Set<string>(optionalSummaryKeys);
   return summaryKeys.every((key) => {
+    if (!(key in summary) && optional.has(key)) return true;
     const count = summary[key];
     return typeof count === "number" && Number.isInteger(count) && count >= 0;
   });
@@ -159,7 +177,7 @@ export function resolveArtifactUrl(stem: string, urls: Record<string, string>, f
 }
 
 export function isZeroSummary<T extends FlowResult["summary"]>(summary: T): boolean {
-  return flowSummaryKeys.every((key) => summary[key] === 0);
+  return flowSummaryKeys.every((key) => (summary[key] ?? 0) === 0);
 }
 
 export interface ReporterProduct<T extends { stem: string }> {

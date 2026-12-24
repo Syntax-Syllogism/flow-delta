@@ -1,6 +1,6 @@
 {
   "name": "@syntax-syllogism/flow-delta",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "type": "module",
   "description": "Semantic visual diff for Salesforce Flows",
   "license": "MIT",
@@ -42,7 +42,7 @@
     "@cloudflare/workers-types": "^5.20260928.1",
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.3",
-    "@types/node": "^24",
+    "@types/node": "^22",
     "@types/xml2js": "^0.4.14",
     "esbuild": "^0.28.0",
     "happy-dom": "^21.0.4",
@@ -76,9 +76,10 @@
     "README.md"
   ],
   "engines": {
-    "node": ">=24"
+    "node": ">=22"
   },
   "overrides": {
-    "re2js": "~2.8.8"
+    "re2js": "2.8.8",
+    "katex": "0.18.10"
   }
 }

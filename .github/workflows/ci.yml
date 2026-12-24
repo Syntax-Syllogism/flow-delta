@@ -31,10 +31,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -63,3 +63,22 @@ jobs:
             node "dist/$bin.js" --version
           done
           node dist/cli.js --old fixtures/diff/modify_decision/before.flow-meta.xml --new fixtures/diff/modify_decision/after.flow-meta.xml --out "$RUNNER_TEMP/flow-delta"
+
+      # package.json declares Node 22 as the floor, so rebuild and retest there.
+      - name: Set up minimum supported Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Build and test on minimum supported Node
+        run: |
+          node --version
+          npm run build
+          npm run test
+
+      - name: Run built entrypoints on minimum supported Node
+        run: |
+          for bin in cli gitlab-report github-report flexipage-cli flexipage-gitlab-report flexipage-github-report; do
+            node "dist/$bin.js" --version
+          done
+          node dist/cli.js --old fixtures/diff/modify_decision/before.flow-meta.xml --new fixtures/diff/modify_decision/after.flow-meta.xml --out "$RUNNER_TEMP/flow-delta-node-floor"

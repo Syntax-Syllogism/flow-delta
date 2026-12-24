@@ -1,5 +1,5 @@
 import type { PropertyChange } from "../diff/deep-diff.ts";
-import type { EdgeDiff, FlowDiff, NodeDiff, SnapshotMeta } from "../diff/diff-model.ts";
+import type { EdgeDiff, FlowDiff, NodeDiff, ResourceDiff, SnapshotMeta } from "../diff/diff-model.ts";
 import type { GraphModel } from "../model/graph-model.ts";
 import { renderOutlineMarkdown } from "./outline.ts";
 
@@ -22,6 +22,7 @@ export interface CompactFlow {
   source?: CompactSource;
   summary: FlowDiff["summary"];
   flowChanges: PropertyChange[];
+  resourceChanges: ResourceDiff[];
   nodes: CompactNode[];
   edges: CompactEdge[];
 }
@@ -49,6 +50,7 @@ export function buildCompact(
       source: sources.get(diff),
       summary: { ...diff.summary },
       flowChanges: diff.flowChanges ?? [],
+      resourceChanges: diff.resourceChanges ?? [],
       nodes: diff.nodes.flatMap(({ id, type, label, status, summary, changes }): CompactNode[] => {
         if (status === "unchanged") return [];
         if (status === "modified") return [{ id, type, label, status, changeSummary: summary, changes }];
@@ -85,13 +87,31 @@ function renderFlowMarkdown(flow: CompactFlow): string {
   if (flow.mode === "snapshot") {
     return [heading, flow.nodes.map(renderNode).join("\n")].filter(Boolean).join("\n\n");
   }
-  if (flow.nodes.length === 0 && flow.edges.length === 0 && flow.flowChanges.length === 0) {
+  if (
+    flow.nodes.length === 0 &&
+    flow.edges.length === 0 &&
+    flow.flowChanges.length === 0 &&
+    flow.resourceChanges.length === 0
+  ) {
     return `${heading}: no changes`;
   }
 
-  const { addedNodes, removedNodes, modifiedNodes, addedEdges, removedEdges } = flow.summary;
+  const {
+    addedNodes,
+    removedNodes,
+    modifiedNodes,
+    addedEdges,
+    removedEdges,
+    addedResources,
+    removedResources,
+    modifiedResources,
+  } = flow.summary;
+  const resourceSuffix =
+    addedResources + removedResources + modifiedResources > 0
+      ? ` · resources +${addedResources} −${removedResources} ~${modifiedResources}`
+      : "";
   const lines = [
-    `${heading}: ${modifiedNodes} modified, ${addedNodes} added, ${removedNodes} deleted · edges +${addedEdges} −${removedEdges}`,
+    `${heading}: ${modifiedNodes} modified, ${addedNodes} added, ${removedNodes} deleted · edges +${addedEdges} −${removedEdges}${resourceSuffix}`,
   ];
   if (flow.flowChanges.length > 0) {
     lines.push("", `Flow attributes: ${flow.flowChanges.map(renderChange).join(", ")}`);
@@ -120,6 +140,26 @@ function renderFlowMarkdown(flow: CompactFlow): string {
       const label = edge.label ? ` [${edge.label}]` : "";
       const fault = edge.kind === "fault" ? " (fault)" : "";
       lines.push(`- ${sign} ${edge.source} → ${edge.target}${label}${fault}`);
+    }
+  }
+
+  if (flow.resourceChanges.length > 0) {
+    lines.push("", "### Resources", "");
+    for (const resource of flow.resourceChanges) {
+      lines.push(`- **${resource.name}** (${resource.kind}, ${resource.status})`);
+      if (resource.status === "modified") {
+        for (const change of resource.changes ?? []) {
+          lines.push(`  - ${renderChange(change)}`);
+        }
+      } else if (resource.status === "added") {
+        for (const [key, value] of Object.entries(resource.after ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+          lines.push(`  - ${renderChange({ path: key, before: undefined, after: value })}`);
+        }
+      } else {
+        for (const [key, value] of Object.entries(resource.before ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+          lines.push(`  - ${renderChange({ path: key, before: value, after: undefined })}`);
+        }
+      }
     }
   }
   return lines.join("\n");

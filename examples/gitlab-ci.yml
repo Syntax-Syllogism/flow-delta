@@ -6,7 +6,7 @@ FlowDelta:
     GIT_DEPTH: 0
   before_script:
     - apk add --no-cache git
-    - npm install --no-save @syntax-syllogism/flow-delta@^0.13
+    - npm install --no-save @syntax-syllogism/flow-delta@^0.14
   script:
     - |
       # see /docs/ci.md for details on how this works

@@ -375,14 +375,29 @@ header .meta .sep {
   font-weight: 700;
   font-size: 12.5px;
 }
-.flow-tab {
+.canvas-overlay {
   position: absolute;
   top: 14px;
   left: 14px;
+  right: 14px;
   z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+.canvas-tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.flow-tab {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  pointer-events: auto;
   border: 1px solid var(--border);
   background: var(--surface-muted);
   color: var(--muted);
@@ -426,16 +441,42 @@ header .meta .sep {
   transform: rotate(180deg);
 }
 .flow-popover {
-  position: absolute;
-  top: 14px;
-  left: 14px;
-  z-index: 6;
-  width: min(300px, calc(100% - 28px));
+  width: min(300px, 100%);
+  pointer-events: auto;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
   box-shadow: 0 16px 40px -12px var(--shadow-strong);
   overflow: hidden;
+}
+.flow-popover.resources-popover {
+  width: min(460px, 100%);
+}
+.flow-popover .val {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.resource-entry + .resource-entry {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.resource-entry-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.resource-kind {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.resource-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
 }
 .flow-popover[hidden] {
   display: none;

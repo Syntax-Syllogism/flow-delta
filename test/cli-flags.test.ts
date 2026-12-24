@@ -1,6 +1,7 @@
 import { artifactStem, gitArtifactEntries } from "../src/util/file-name.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
   copyFileSync,
   existsSync,
@@ -31,6 +32,25 @@ const version = JSON.parse(await import("node:fs/promises").then(({ readFile }) 
 const repoRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const decisionFixture = join(repoRoot, "fixtures/diff/modify_decision");
 
+let packagedRootDir: string | undefined;
+
+function packagedRoot(): string {
+  if (packagedRootDir) return packagedRootDir;
+  const root = mkdtempSync(join(tmpdir(), "flow-delta-build-"));
+  process.once("exit", () => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "scripts"));
+  copyFileSync(join(repoRoot, "scripts/build.mjs"), join(root, "scripts/build.mjs"));
+  copyFileSync(join(repoRoot, "package.json"), join(root, "package.json"));
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  symlinkSync(join(repoRoot, "src"), join(root, "src"), linkType);
+  symlinkSync(join(repoRoot, "skills"), join(root, "skills"), linkType);
+  symlinkSync(join(repoRoot, "node_modules"), join(root, "node_modules"), linkType);
+  const build = spawnSync(process.execPath, [join(root, "scripts/build.mjs")], { cwd: root, encoding: "utf8" });
+  assert.equal(build.status, 0, build.stderr);
+  packagedRootDir = root;
+  return root;
+}
+
 for (const [product, fixture, label] of [
   ["flow", "diff/add_node", "add_node"],
   ["flexipage", "flexipage-template/recordHomeSimpleViewTemplate", "YARP"],
@@ -54,7 +74,7 @@ for (const [product, fixture, label] of [
   });
 }
 
-test("Flow CLI writes diff and snapshot artifacts using metadata filenames", (t) => {
+test("Flow CLI writes diff and snapshot artifacts using metadata filenames", async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "flow-delta-cli-default-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const before = join(decisionFixture, "before.flow-meta.xml");
@@ -76,18 +96,46 @@ test("Flow CLI writes diff and snapshot artifacts using metadata filenames", (t)
   const diffSummary = "modify_decision: nodes 0 added, 0 deleted, 1 modified; edges 0 added, 0 deleted\n";
   const gitArgs = ["--from", "HEAD~", "--to", "HEAD", "--repo", cwd, "--path", gitFile, "--changed-only"];
   const golden = readFileSync(join(repoRoot, "test/goldens/modify_decision.diff.json"), "utf8").trimEnd();
-  for (const [name, args, summary] of [
+  function runCli(args: string[]) {
+    return new Promise<{ status: number; stdout: string; stderr: string }>((resolve) => {
+      const child = spawn(process.execPath, ["--import", "tsx", "src/cli.ts", ...args], {
+        cwd: repoRoot,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdout += chunk;
+      });
+      child.stderr.on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+      child.on("error", (error) => {
+        resolve({ status: 1, stdout, stderr: `${stderr}${String(error)}` });
+      });
+      child.on("close", (status) => {
+        resolve({ status: status ?? 1, stdout, stderr });
+      });
+    });
+  }
+  const cases = [
     ["file", ["--old", before, "--new", after], diffSummary],
     ["git", gitArgs, diffSummary],
     ["git-empty", ["--from", "HEAD", ...gitArgs.slice(2)], ""],
     ["snapshot", ["--as-built", "--file", after], "modify_decision: 7 elements, 7 connectors\n"],
-  ] as const) {
-    const out = join(cwd, name);
-    const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", ...args, "--out", out, "--json"], {
-      cwd: repoRoot,
-      encoding: "utf8",
-    });
-    assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  ] as const;
+  const results = await Promise.all(
+    cases.map(async ([name, args]) => {
+      const out = join(cwd, name);
+      const result = await runCli([...args, "--out", out, "--json"]);
+      return [name, out, result] as const;
+    }),
+  );
+  for (const [name, out, result] of results) {
+    const summary = cases.find(([caseName]) => caseName === name)?.[2] ?? "";
+    assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stderr, "");
     assert.equal(result.stdout, `${summary}Artifacts written to ${out}\n`);
     const stem = name === "git" ? "decision" : "after";
@@ -196,7 +244,7 @@ test("built CLIs print their package version", { skip: !existsSync("dist/cli.js"
   }
 });
 
-function setupProject(t: TestContext) {
+function setupProject(t: TestContext, packageRoot = repoRoot) {
   const root = mkdtempSync(join(tmpdir(), "flow delta setup "));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   const project = join(root, "sample project");
@@ -205,7 +253,9 @@ function setupProject(t: TestContext) {
   mkdirSync(home);
   const agents = join(project, "AGENTS.md");
   const installed = join(project, ".agents", "skills");
-  const manifest = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as { bin: Record<string, string> };
+  const manifest = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as {
+    bin: Record<string, string>;
+  };
   return {
     project,
     home,
@@ -213,7 +263,7 @@ function setupProject(t: TestContext) {
     installed,
     bins: Object.keys(manifest.bin),
     run(bin: string, args: string[]) {
-      return spawnSync(process.execPath, [join(repoRoot, manifest.bin[bin]), ...args], {
+      return spawnSync(process.execPath, [join(packageRoot, manifest.bin[bin]), ...args], {
         cwd: project,
         encoding: "utf8",
         env: {
@@ -228,9 +278,7 @@ function setupProject(t: TestContext) {
 }
 
 test("packaged entry points install and refresh their own skill without runtime credentials or npm", (t) => {
-  const build = spawnSync(process.execPath, ["scripts/build.mjs"], { cwd: repoRoot, encoding: "utf8" });
-  assert.equal(build.status, 0, build.stderr);
-  const { project, agents, installed, bins: names, run } = setupProject(t);
+  const { project, agents, installed, bins: names, run } = setupProject(t, packagedRoot());
   for (const bin of names) {
     const help = run(bin, ["--help"]);
     assert.equal(help.status, 0, help.stderr);
@@ -256,7 +304,7 @@ test("packaged entry points install and refresh their own skill without runtime 
 });
 
 test("agent setup validates instructions and preserves CRLF and mode", (t) => {
-  const { agents, installed, run } = setupProject(t);
+  const { agents, installed, run } = setupProject(t, packagedRoot());
   const bin = "flow-delta";
   const start = "<!-- flow-delta:agents:start -->";
   const end = "<!-- flow-delta:agents:end -->";
@@ -296,7 +344,7 @@ test("agent setup validates instructions and preserves CRLF and mode", (t) => {
 });
 
 test("agent setup uses the selected project directory and requires approval to replace a modified skill", (t) => {
-  const { project, home, agents, installed, run } = setupProject(t);
+  const { project, home, agents, installed, run } = setupProject(t, packagedRoot());
   const bin = "flow-delta";
   const args = ["agents", "install", "--agent", "claude-code"];
   const directory = join(project, ".claude", "skills", bin);
@@ -326,7 +374,7 @@ test("agent setup uses the selected project directory and requires approval to r
 });
 
 test("agent setup can target a detected agent and the shared project skills directory", (t) => {
-  const { project, home, installed, run } = setupProject(t);
+  const { project, home, installed, run } = setupProject(t, packagedRoot());
   mkdirSync(join(home, ".claude"));
   const result = run("flow-delta", ["agents", "install", "-y"]);
   assert.equal(result.status, 0, result.stderr);
@@ -337,7 +385,7 @@ test("agent setup can target a detected agent and the shared project skills dire
 });
 
 test("agent setup preserves symlinked instructions", { skip: process.platform === "win32" }, (t) => {
-  const { project, agents, installed, run } = setupProject(t);
+  const { project, agents, installed, run } = setupProject(t, packagedRoot());
   const target = join(project, "existing.md");
   writeFileSync(target, "# Existing project\n");
   symlinkSync(target, agents);
@@ -348,22 +396,42 @@ test("agent setup preserves symlinked instructions", { skip: process.platform ==
   assert.equal(existsSync(installed), false);
 });
 
-test("Flow CLI rejects flags belonging to other input modes before creating output", (t) => {
+test("Flow CLI rejects flags belonging to other input modes before creating output", async (t) => {
   const out = mkdtempSync(join(tmpdir(), "flow-delta-conflicting-"));
   t.after(() => rmSync(out, { recursive: true, force: true }));
   const target = join(out, "artifacts");
-  for (const [args, expected] of [
+  const cases = [
     [["--old", "old.xml", "--new", "new.xml", "--org", "dev"], /Conflicting mode flags/],
     [["--from", "before", "--to", "after", "--repo", ".", "--path", "*.xml", "--keep"], /Conflicting mode flags/],
     [["--old", "old.xml", "--new", "new.xml", "--changed-only"], /Conflicting mode flags/],
     [["--org", "dev", "--flow-version", "1"], /--flow-version requires --as-built/],
     [["--as-built", "--file", "flow.xml", "--at", "HEAD"], /exactly one input form/],
-  ] as const) {
-    const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", ...args, "--out", target], {
-      cwd: repoRoot,
-      encoding: "utf8",
-    });
-    assert.equal(result.status, 1, result.error?.message ?? result.stderr);
+  ] as const;
+  const results = await Promise.all(
+    cases.map(async ([args, expected]) => {
+      const result = await new Promise<{ status: number; stdout: string; stderr: string }>((resolve) => {
+        const child = spawn(process.execPath, ["--import", "tsx", "src/cli.ts", ...args, "--out", target], {
+          cwd: repoRoot,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.setEncoding("utf8");
+        child.stderr.setEncoding("utf8");
+        child.stdout.on("data", (chunk: string) => {
+          stdout += chunk;
+        });
+        child.stderr.on("data", (chunk: string) => {
+          stderr += chunk;
+        });
+        child.on("error", (error) => resolve({ status: 1, stdout, stderr: `${stderr}${String(error)}` }));
+        child.on("close", (status) => resolve({ status: status ?? 1, stdout, stderr }));
+      });
+      return [result, expected] as const;
+    }),
+  );
+  for (const [result, expected] of results) {
+    assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, expected);
     assert.equal(result.stdout, "");
     assert.equal(existsSync(target), false);

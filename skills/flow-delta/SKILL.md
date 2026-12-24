@@ -23,6 +23,6 @@ flow-delta --as-built --org dev --flow Case_Routing --format md
 
 The org snapshot defaults to the highest active version, falling back to the highest version. Add `--flow-version 7` to select one explicitly. Org comparisons with `--format` need both version numbers. Sign in with the Salesforce CLI before running org mode. `FLOW_DELTA_SF_CLI=auto` prefers `sfd` and falls back to `sf`. Set `FLOW_DELTA_DEBUG=1` for fallback details.
 
-Use Markdown for reading and compact JSON (`flow-delta/compact@1`) for parsing. Walk the JSON snapshot's `edges` for control flow. Omit `--out` and `--json` for stdout-only reports. Use `--out flow-delta-out --json` to produce the HTML and `*.diff.json` artifacts a CI reporter consumes.
+Use Markdown for reading and compact JSON (`flow-delta/compact@1`) for parsing. Walk the JSON snapshot's `edges` for control flow. A comparison can change only flow resources (formulas, variables, and so on), so read `resourceChanges` as well as `nodes` and `edges`. Omit `--out` and `--json` for stdout-only reports. Use `--out flow-delta-out --json` to produce the HTML and `*.diff.json` artifacts a CI reporter consumes.
 
 Exit 0 includes successful comparisons with no changes. On exit 1, check stderr for invalid input or runtime errors. A Git run can emit some successful Flow results before failing. If no Git files match, check the refs and quoted glob. Keep `--interactive` for terminal use without `--format`.

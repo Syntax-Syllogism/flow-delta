@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 import { FlowParser } from "../src/parser/flow_parser.ts";
 import { buildModel } from "../src/model/build-model.ts";
 import { extractFlowHeader } from "../src/model/flow-header.ts";
+import { extractFlowResources } from "../src/model/flow-resources.ts";
 import { diffModel } from "../src/diff/diff-model.ts";
 import { readMetadataFromFile } from "../src/io/read-metadata.ts";
 import { parseFlexiPage } from "../src/flexipage/parse.ts";
@@ -83,6 +84,7 @@ async function buildFlowModelWithHeader(path: string) {
   const xml = readMetadataFromFile(path);
   const model = buildModel(await new FlowParser(xml).generateFlowDefinition());
   model.header = await extractFlowHeader(xml);
+  model.resources = await extractFlowResources(xml);
   return model;
 }
 

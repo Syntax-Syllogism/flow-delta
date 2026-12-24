@@ -62,6 +62,12 @@ Clicking the tab opens a popover anchored at the same corner:
 
 The tab is omitted when there are no flow-level changes, and for whole-flow add or delete cases where one side has no header.
 
+## Flow resource changes
+
+When `FlowDiff.resourceChanges` is present, a second **Resources** tab sits next to the flow-level tab at the top-left of the canvas without overlapping it. The header stats also include `+A/−R/~M resources` when non-zero.
+
+Clicking **Resources** opens a scrollable popover (closing the flow-level popover if open) that lists each added, deleted, or modified resource with its kind, name, status, and property values or before/after deltas. Every value is HTML-escaped, line breaks are preserved for multi-line expressions and text templates, and long values scroll within the entry. The popover closes on outside click, Escape, or node selection.
+
 ## Interactive diff filters
 
 The HTML artifact has four view presets:

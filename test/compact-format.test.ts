@@ -10,6 +10,7 @@ import { diffModel } from "../src/diff/diff-model.ts";
 import type { SfRunner } from "../src/io/read-flow-from-org.ts";
 import { buildModel } from "../src/model/build-model.ts";
 import { extractFlowHeader } from "../src/model/flow-header.ts";
+import { extractFlowResources } from "../src/model/flow-resources.ts";
 import { FlowParser } from "../src/parser/flow_parser.ts";
 import { buildCompact, renderCompactJson, renderCompactMarkdown, type CompactDocument } from "../src/render/compact.ts";
 
@@ -26,6 +27,7 @@ async function fixtureDiff(name: string) {
       const xml = readFileSync(join(fixtures, name, `${side}.flow-meta.xml`), "utf8");
       const model = buildModel(await new FlowParser(xml).generateFlowDefinition());
       model.header = await extractFlowHeader(xml);
+      model.resources = await extractFlowResources(xml);
       return model;
     }),
   );
@@ -40,6 +42,7 @@ for (const name of readdirSync(fixtures, { withFileTypes: true })
     const [flow] = buildCompact([diff], new Map(), "test").flows;
     assert.deepEqual(flow.summary, diff.summary);
     assert.deepEqual(flow.flowChanges, diff.flowChanges ?? []);
+    assert.deepEqual(flow.resourceChanges, diff.resourceChanges ?? []);
     assert.deepEqual(
       flow.nodes.map(({ id }) => id),
       diff.nodes.filter(({ status }) => status !== "unchanged").map(({ id }) => id),
@@ -75,6 +78,15 @@ for (const name of readdirSync(fixtures, { withFileTypes: true })
     if (name === "rewire_connector") {
       assert.equal(flow.edges.filter(({ status }) => status === "added").length, 3);
       assert.equal(flow.edges.filter(({ status }) => status === "deleted").length, 3);
+    }
+    if (name === "modify_resources") {
+      assert.equal(flow.resourceChanges.length, 9);
+      assert.match(markdown, /· resources \+1 −1 ~7\n/);
+      assert.match(markdown, /### Resources\n/);
+      assert.match(markdown, /- \*\*DueDate\*\* \(formula, modified\)/);
+      assert.match(markdown, /`expression`: `TODAY\(\) \+ 7` → `TODAY\(\) \+ 30`/);
+      assert.match(markdown, /- \*\*AddedConst\*\* \(constant, added\)/);
+      assert.match(markdown, /- \*\*RemovedVar\*\* \(variable, deleted\)/);
     }
   });
 }
@@ -166,7 +178,7 @@ test("file mode emits compact stdout within the size budget and skips artifacts"
     flow.nodes[0].changes?.map(({ path }) => path),
     ["rules[0].conditions[1]"],
   );
-  assert.ok(Buffer.byteLength(result.stdout) < 1000);
+  assert.ok(Buffer.byteLength(result.stdout) < 1200);
   assert.match(result.stderr, /^modify_decision: nodes 0 added, 0 deleted, 1 modified/);
   assert.deepEqual(readdirSync(cwd), []);
 

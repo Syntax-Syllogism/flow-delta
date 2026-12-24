@@ -291,6 +291,8 @@ after: [{ name: "b" }, { name: "a" }]; // Still zero diff (re-sorted)
 
 Add an array to `UNORDERED_ARRAY_KEYS` in `src/model/build-model.ts` if reordering shouldn't count as a change.
 
+**Exception — `filters` under a numbered `filterLogic`:** when the object holding the filters has a `filterLogic` other than `and` or `or` (for example `1 AND 2`), `filters` are **not** sorted. The numbers pick filters by position, so a reorder is reported as a normal positional change. A bare `and`, `or`, or no `filterLogic` at all still sorts.
+
 ### Positional arrays
 
 Arrays **not** in `UNORDERED_ARRAY_KEYS` stay positional. A change in position **does** produce a diff. Decision `rules[]` is positional, because outcome order matters.

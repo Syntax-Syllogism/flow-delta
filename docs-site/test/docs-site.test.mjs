@@ -59,6 +59,15 @@ test("emits the shared-theme favicon asset", () => {
   assert.match(favicon, /Syntax &amp; Syllogism/);
 });
 
+test("ships self-hosted fonts without Google Fonts references", () => {
+  assert.ok(filesWithExtension(distRoot, ".woff2").length > 0);
+  for (const extension of [".html", ".css", ".js"]) {
+    for (const path of filesWithExtension(distRoot, extension)) {
+      assert.doesNotMatch(readFileSync(path, "utf8"), /fonts\.(googleapis|gstatic)\.com/, path);
+    }
+  }
+});
+
 test("rewrites anchored links from nested docs and preserves pinned source links", () => {
   const anchoredLink = {
     type: "link",

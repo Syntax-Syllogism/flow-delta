@@ -26,7 +26,7 @@ If applicable, add screenshots to help explain your problem.
 **Environment (please complete the following information):**
 
 - OS: [e.g. macOS, Windows, Linux]
-- Node version: [e.g. 20.x]
+- Node version: [e.g. 22.x]
 - Browser (if applicable): [e.g. chrome, safari]
 
 **Additional context**

@@ -10,6 +10,7 @@ import { FlowParser } from "../src/parser/flow_parser.ts";
 import type { NodeType } from "../src/model/graph-model.ts";
 import { buildModel } from "../src/model/build-model.ts";
 import { extractFlowHeader } from "../src/model/flow-header.ts";
+import { extractFlowResources } from "../src/model/flow-resources.ts";
 import { NODE_TYPE_LABELS, changeSummary, nodeSummary } from "../src/model/node-summary.ts";
 import { deepDiff } from "../src/diff/deep-diff.ts";
 import { buildSnapshotDiff, diffModel } from "../src/diff/diff-model.ts";
@@ -1572,6 +1573,9 @@ interface ExpectedSummary {
   addedEdges: number;
   removedEdges: number;
   changedFlowAttributes?: number;
+  addedResources?: number;
+  removedResources?: number;
+  modifiedResources?: number;
 }
 
 const DIFF_CASES: Array<{ name: string; expected: ExpectedSummary }> = [
@@ -1601,10 +1605,24 @@ const DIFF_CASES: Array<{ name: string; expected: ExpectedSummary }> = [
     expected: { addedNodes: 0, removedNodes: 0, modifiedNodes: 0, addedEdges: 3, removedEdges: 3 },
   },
   // fault_path bundles two real changes: the fault path (added customError node
-  // + fault edge) AND a re-added decision condition. We assert it as-is.
+  // + fault edge) AND a re-added decision condition, plus an added ErrorMessage
+  // text template. We assert it as-is.
   {
     name: "fault_path",
-    expected: { addedNodes: 1, removedNodes: 0, modifiedNodes: 1, addedEdges: 2, removedEdges: 0 },
+    expected: { addedNodes: 1, removedNodes: 0, modifiedNodes: 1, addedEdges: 2, removedEdges: 0, addedResources: 1 },
+  },
+  {
+    name: "modify_resources",
+    expected: {
+      addedNodes: 0,
+      removedNodes: 0,
+      modifiedNodes: 0,
+      addedEdges: 0,
+      removedEdges: 0,
+      addedResources: 1,
+      removedResources: 1,
+      modifiedResources: 7,
+    },
   },
   {
     name: "deactivate_flow",
@@ -1638,6 +1656,8 @@ async function diffFixture(name: string) {
   const newModel = buildModel(await parseXml(afterXml));
   oldModel.header = await extractFlowHeader(beforeXml);
   newModel.header = await extractFlowHeader(afterXml);
+  oldModel.resources = await extractFlowResources(beforeXml);
+  newModel.resources = await extractFlowResources(afterXml);
   return diffModel(oldModel, newModel);
 }
 
@@ -1656,6 +1676,9 @@ for (const { name, expected } of DIFF_CASES) {
     assert.equal(summary.addedEdges, expected.addedEdges, "addedEdges");
     assert.equal(summary.removedEdges, expected.removedEdges, "removedEdges");
     assert.equal(summary.changedFlowAttributes, expected.changedFlowAttributes ?? 0, "changedFlowAttributes");
+    assert.equal(summary.addedResources, expected.addedResources ?? 0, "addedResources");
+    assert.equal(summary.removedResources, expected.removedResources ?? 0, "removedResources");
+    assert.equal(summary.modifiedResources, expected.modifiedResources ?? 0, "modifiedResources");
   });
 }
 
@@ -1793,4 +1816,460 @@ test("diffs wait events, record and stage faults, downstream links, and same-typ
   assert.ok(scheduled.some(({ id, status }) => id.endsWith(":First_Schedule") && status === "unchanged"));
   assert.ok(scheduled.some(({ id, status }) => id.endsWith(":Second_Schedule") && status === "deleted"));
   assert.ok(scheduled.some(({ id, status }) => id.endsWith(":Second_Schedule") && status === "added"));
+});
+
+test("extractFlowResources extracts all seven kinds, preserves description, and throws on malformed XML", async () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<Flow xmlns="http://soap.sforce.com/2006/04/metadata">
+  <formulas>
+    <name>F1</name>
+    <description>Formula desc</description>
+    <dataType>Date</dataType>
+    <expression>TODAY() + 7</expression>
+  </formulas>
+  <constants>
+    <name>C1</name>
+    <dataType>Number</dataType>
+    <value><numberValue>10</numberValue></value>
+  </constants>
+  <variables>
+    <name>V1</name>
+    <dataType>String</dataType>
+    <isOutput>false</isOutput>
+  </variables>
+  <choices>
+    <name>Ch1</name>
+    <choiceText>Yes</choiceText>
+  </choices>
+  <textTemplates>
+    <name>T1</name>
+    <text>&lt;p&gt;Hi&lt;/p&gt;</text>
+  </textTemplates>
+  <dynamicChoiceSets>
+    <name>D1</name>
+    <object>Account</object>
+    <filters><field>Name</field><operator>EqualTo</operator><value><stringValue>A</stringValue></value></filters>
+    <outputAssignments><assignToReference>V1</assignToReference><field>Id</field></outputAssignments>
+    <processMetadataValues><name>k</name><value><stringValue>v</stringValue></value></processMetadataValues>
+  </dynamicChoiceSets>
+  <stages>
+    <name>S1</name>
+    <label>Stage One</label>
+    <stageOrder>1</stageOrder>
+  </stages>
+</Flow>`;
+
+  const resources = await extractFlowResources(xml);
+  assert.deepEqual(
+    resources.map((r) => [r.kind, r.name]),
+    [
+      ["formula", "F1"],
+      ["constant", "C1"],
+      ["variable", "V1"],
+      ["choice", "Ch1"],
+      ["textTemplate", "T1"],
+      ["dynamicChoiceSet", "D1"],
+      ["stage", "S1"],
+    ],
+  );
+  assert.equal("name" in resources[0].properties, false);
+  assert.equal(resources[0].properties.description, "Formula desc");
+  const d1 = resources.find((r) => r.name === "D1")!;
+  assert.equal(Array.isArray(d1.properties.filters), true);
+  assert.equal(Array.isArray(d1.properties.outputAssignments), true);
+  assert.equal(Array.isArray(d1.properties.processMetadataValues), true);
+  assert.equal(resources.find((r) => r.name === "S1")?.properties.label, "Stage One");
+
+  assert.deepEqual(await extractFlowResources("<Package><types /></Package>"), []);
+  await assert.rejects(() => extractFlowResources("<not xml"));
+});
+
+test("diffModel detects add, remove, and modify for all seven resource kinds with exact paths", async () => {
+  const cases: Array<{
+    kind: string;
+    collection: string;
+    name: string;
+    beforeBody: string;
+    afterBody: string;
+    expectedPaths: string[];
+  }> = [
+    {
+      kind: "formula",
+      collection: "formulas",
+      name: "DueDate",
+      beforeBody: "<dataType>Date</dataType><expression>TODAY() + 7</expression>",
+      afterBody: "<dataType>Date</dataType><expression>TODAY() + 30</expression>",
+      expectedPaths: ["expression"],
+    },
+    {
+      kind: "constant",
+      collection: "constants",
+      name: "Limit",
+      beforeBody: "<dataType>Number</dataType><value><numberValue>10</numberValue></value>",
+      afterBody: "<dataType>Number</dataType><value><numberValue>99</numberValue></value>",
+      expectedPaths: ["value.numberValue"],
+    },
+    {
+      kind: "variable",
+      collection: "variables",
+      name: "OutVar",
+      beforeBody: "<dataType>String</dataType><isOutput>false</isOutput>",
+      afterBody: "<dataType>String</dataType><isOutput>true</isOutput>",
+      expectedPaths: ["isOutput"],
+    },
+    {
+      kind: "choice",
+      collection: "choices",
+      name: "YesOpt",
+      beforeBody: "<choiceText>Yes</choiceText><dataType>String</dataType>",
+      afterBody: "<choiceText>No</choiceText><dataType>String</dataType>",
+      expectedPaths: ["choiceText"],
+    },
+    {
+      kind: "textTemplate",
+      collection: "textTemplates",
+      name: "EmailBody",
+      beforeBody: "<text>Hello</text>",
+      afterBody: "<text>Goodbye</text>",
+      expectedPaths: ["text"],
+    },
+    {
+      kind: "dynamicChoiceSet",
+      collection: "dynamicChoiceSets",
+      name: "Accounts",
+      beforeBody:
+        "<object>Account</object><filters><field>Industry</field><operator>EqualTo</operator><value><stringValue>Tech</stringValue></value></filters>",
+      afterBody:
+        "<object>Account</object><filters><field>Industry</field><operator>EqualTo</operator><value><stringValue>Finance</stringValue></value></filters>",
+      expectedPaths: ["filters[0].value.stringValue"],
+    },
+    {
+      kind: "stage",
+      collection: "stages",
+      name: "Review",
+      beforeBody: "<label>Draft</label><stageOrder>1</stageOrder>",
+      afterBody: "<label>Final</label><stageOrder>1</stageOrder>",
+      expectedPaths: ["label"],
+    },
+  ];
+
+  const wrap = (inner: string) => `<Flow>${inner}</Flow>`;
+  for (const c of cases) {
+    const base = { flowName: "F", label: "F", nodes: [], edges: [] };
+    const beforeXml = wrap(`<${c.collection}><name>${c.name}</name>${c.beforeBody}</${c.collection}>`);
+    const afterXml = wrap(`<${c.collection}><name>${c.name}</name>${c.afterBody}</${c.collection}>`);
+    const emptyRes = await extractFlowResources(wrap(""));
+    const beforeRes = await extractFlowResources(beforeXml);
+    const afterRes = await extractFlowResources(afterXml);
+
+    const mod = diffModel({ ...base, resources: beforeRes }, { ...base, resources: afterRes });
+    assert.equal(mod.summary.modifiedResources, 1, `${c.kind} modify count`);
+    assert.deepEqual(
+      mod.resourceChanges?.[0].changes?.map((ch) => ch.path),
+      c.expectedPaths,
+      `${c.kind} modify paths`,
+    );
+
+    const add = diffModel({ ...base, resources: emptyRes }, { ...base, resources: afterRes });
+    assert.equal(add.summary.addedResources, 1, `${c.kind} add count`);
+    assert.equal(add.resourceChanges?.[0].status, "added");
+    assert.ok(add.resourceChanges?.[0].after);
+    assert.equal(add.resourceChanges?.[0].before, undefined);
+
+    const del = diffModel({ ...base, resources: beforeRes }, { ...base, resources: emptyRes });
+    assert.equal(del.summary.removedResources, 1, `${c.kind} remove count`);
+    assert.equal(del.resourceChanges?.[0].status, "deleted");
+    assert.ok(del.resourceChanges?.[0].before);
+    assert.equal(del.resourceChanges?.[0].after, undefined);
+  }
+});
+
+test("resource canonicalization ignores XML reorder, normalizes singleton filters, and respects numbered filterLogic", async () => {
+  const beforeXml = `<Flow>
+    <formulas><name>F1</name><expression>1</expression></formulas>
+    <variables><name>V1</name><dataType>String</dataType></variables>
+    <variables><name>V2</name><dataType>Number</dataType></variables>
+    <dynamicChoiceSets>
+      <name>D_and</name>
+      <filterLogic>and</filterLogic>
+      <filters><field>A</field><operator>EqualTo</operator><value><stringValue>1</stringValue></value></filters>
+      <filters><field>B</field><operator>EqualTo</operator><value><stringValue>2</stringValue></value></filters>
+    </dynamicChoiceSets>
+    <dynamicChoiceSets>
+      <name>D_num</name>
+      <filterLogic>1 AND 2</filterLogic>
+      <filters><field>A</field><operator>EqualTo</operator><value><stringValue>1</stringValue></value></filters>
+      <filters><field>B</field><operator>EqualTo</operator><value><stringValue>2</stringValue></value></filters>
+    </dynamicChoiceSets>
+    <dynamicChoiceSets>
+      <name>D_grow</name>
+      <filters><field>A</field><operator>EqualTo</operator><value><stringValue>1</stringValue></value></filters>
+    </dynamicChoiceSets>
+  </Flow>`;
+  const afterXml = `<Flow>
+    <variables><name>V2</name><dataType>Number</dataType></variables>
+    <variables><name>V1</name><dataType>String</dataType></variables>
+    <formulas><name>F1</name><expression>1</expression></formulas>
+    <dynamicChoiceSets>
+      <name>D_and</name>
+      <filterLogic>and</filterLogic>
+      <filters><field>B</field><operator>EqualTo</operator><value><stringValue>2</stringValue></value></filters>
+      <filters><field>A</field><operator>EqualTo</operator><value><stringValue>1</stringValue></value></filters>
+    </dynamicChoiceSets>
+    <dynamicChoiceSets>
+      <name>D_num</name>
+      <filterLogic>1 AND 2</filterLogic>
+      <filters><field>B</field><operator>EqualTo</operator><value><stringValue>2</stringValue></value></filters>
+      <filters><field>A</field><operator>EqualTo</operator><value><stringValue>1</stringValue></value></filters>
+    </dynamicChoiceSets>
+    <dynamicChoiceSets>
+      <name>D_grow</name>
+      <filters><field>A</field><operator>EqualTo</operator><value><stringValue>1</stringValue></value></filters>
+      <filters><field>B</field><operator>EqualTo</operator><value><stringValue>2</stringValue></value></filters>
+    </dynamicChoiceSets>
+  </Flow>`;
+
+  const base = { flowName: "F", label: "F", nodes: [], edges: [] };
+  const diff = diffModel(
+    { ...base, resources: await extractFlowResources(beforeXml) },
+    { ...base, resources: await extractFlowResources(afterXml) },
+  );
+  assert.deepEqual(
+    diff.resourceChanges?.map((r) => [r.kind, r.name, r.changes?.map((c) => c.path)]),
+    [
+      ["dynamicChoiceSet", "D_grow", ["filters[1]"]],
+      [
+        "dynamicChoiceSet",
+        "D_num",
+        ["filters[0].field", "filters[0].value.stringValue", "filters[1].field", "filters[1].value.stringValue"],
+      ],
+    ],
+  );
+});
+
+test("renamed resource reports deleted plus added, and missing resources field reports none", async () => {
+  const base = { flowName: "F", label: "F", nodes: [], edges: [] };
+  const oldRes = await extractFlowResources(
+    "<Flow><formulas><name>OldName</name><expression>1</expression></formulas></Flow>",
+  );
+  const newRes = await extractFlowResources(
+    "<Flow><formulas><name>NewName</name><expression>1</expression></formulas></Flow>",
+  );
+  const renamed = diffModel({ ...base, resources: oldRes }, { ...base, resources: newRes });
+  assert.equal(renamed.summary.addedResources, 1);
+  assert.equal(renamed.summary.removedResources, 1);
+  assert.equal(renamed.summary.modifiedResources, 0);
+  assert.deepEqual(
+    renamed.resourceChanges?.map((r) => [r.name, r.status]),
+    [
+      ["NewName", "added"],
+      ["OldName", "deleted"],
+    ],
+  );
+
+  const missingSide = diffModel({ ...base, resources: oldRes }, base);
+  assert.equal(missingSide.summary.removedResources, 0);
+  assert.equal(missingSide.resourceChanges, undefined);
+});
+
+test("CLI file mode prints resource summary suffix and git mode lists resources on whole-flow add and delete", async () => {
+  const inputDir = mkdtempSync(join(tmpdir(), "flow-delta-res-cli-"));
+  const outDir = mkdtempSync(join(tmpdir(), "flow-delta-res-out-"));
+  const oldPath = join(inputDir, "old.flow-meta.xml");
+  const newPath = join(inputDir, "new.flow-meta.xml");
+  writeFileSync(oldPath, SAMPLE_XML, "utf8");
+  writeFileSync(
+    newPath,
+    SAMPLE_XML.replace(
+      "</Flow>",
+      "<formulas><name>DueDate</name><expression>TODAY() + 7</expression></formulas></Flow>",
+    ),
+    "utf8",
+  );
+  const logs: string[] = [];
+  const origLog = console.log;
+  console.log = (...args: unknown[]) => logs.push(args.join(" "));
+  try {
+    await main(["--old", oldPath, "--new", newPath, "--out", outDir, "--json"]);
+  } finally {
+    console.log = origLog;
+  }
+  assert.match(logs[0], /; resources: 1 changed \(formula DueDate\)$/);
+
+  const repoDir = mkdtempSync(join(tmpdir(), "flow-delta-res-git-"));
+  const gitOut = mkdtempSync(join(tmpdir(), "flow-delta-res-git-out-"));
+  const rel = "flows/res.flow-meta.xml";
+  mkdirSync(dirname(join(repoDir, rel)), { recursive: true });
+  git(repoDir, ["init", "-q"]);
+  git(repoDir, ["config", "user.email", "test@example.com"]);
+  git(repoDir, ["config", "user.name", "test"]);
+  writeFileSync(join(repoDir, "README.md"), "init\n", "utf8");
+  git(repoDir, ["add", "."]);
+  git(repoDir, ["commit", "-m", "empty"]);
+  const emptySha = git(repoDir, ["rev-parse", "HEAD"]);
+
+  writeFileSync(join(repoDir, rel), readFileSync(join(ROOT, "fixtures/diff/modify_resources/before.flow-meta.xml")));
+  git(repoDir, ["add", "."]);
+  git(repoDir, ["commit", "-m", "add flow"]);
+  const withFlowSha = git(repoDir, ["rev-parse", "HEAD"]);
+
+  await main(["--from", emptySha, "--to", withFlowSha, "--repo", repoDir, "--path", rel, "--out", gitOut, "--json"]);
+  const addedDiff = JSON.parse(
+    readFileSync(
+      join(
+        gitOut,
+        readdirSync(gitOut).find((f) => f.endsWith(".diff.json"))!,
+      ),
+      "utf8",
+    ),
+  );
+  assert.equal(addedDiff.summary.addedResources, 8);
+  assert.equal(addedDiff.summary.removedResources, 0);
+
+  const delOut = mkdtempSync(join(tmpdir(), "flow-delta-res-git-del-out-"));
+  await main(["--from", withFlowSha, "--to", emptySha, "--repo", repoDir, "--path", rel, "--out", delOut, "--json"]);
+  const deletedDiff = JSON.parse(
+    readFileSync(
+      join(
+        delOut,
+        readdirSync(delOut).find((f) => f.endsWith(".diff.json"))!,
+      ),
+      "utf8",
+    ),
+  );
+  assert.equal(deletedDiff.summary.removedResources, 8);
+  assert.equal(deletedDiff.summary.addedResources, 0);
+});
+
+test("renderHtml renders Resources tab and popover with escaped markup and mutually exclusive toggle", async () => {
+  const diff = await diffFixture("modify_resources");
+  diff.flowChanges = [{ path: "status", before: "Active", after: "Draft" }];
+  diff.summary.changedFlowAttributes = 1;
+  const html = renderHtml(await layoutDiff(diff));
+  assert.match(html, /id="flow-tab"/);
+  assert.match(html, /id="resources-tab"/);
+  assert.match(html, /\+1\/−1\/~7 resources/);
+  assert.doesNotMatch(html, /<script>alert\("xss"\)<\/script>/);
+  assert.match(html, /&lt;script&gt;alert\(&quot;xss&quot;\)&lt;\/script&gt;/);
+  assert.ok(!html.includes("http://"));
+  assert.ok(!html.includes("https://"));
+
+  const dom = await renderDom(html);
+  try {
+    const overlay = dom.document.querySelector(".canvas-overlay") as HTMLElement;
+    const tabs = overlay?.querySelector(".canvas-tabs") as HTMLElement;
+    const flowTab = dom.document.getElementById("flow-tab") as HTMLButtonElement;
+    const flowPopover = dom.document.getElementById("flow-popover") as HTMLElement;
+    const resTab = dom.document.getElementById("resources-tab") as HTMLButtonElement;
+    const resPopover = dom.document.getElementById("resources-popover") as HTMLElement;
+
+    assert.ok(overlay);
+    assert.ok(tabs);
+    assert.ok(tabs.contains(flowTab));
+    assert.ok(tabs.contains(resTab));
+    assert.ok(overlay.contains(flowPopover));
+    assert.ok(overlay.contains(resPopover));
+    assert.ok(!tabs.contains(flowPopover));
+    assert.ok(!tabs.contains(resPopover));
+
+    flowTab.click();
+    assert.equal(flowPopover.hidden, false);
+    assert.equal(resPopover.hidden, true);
+
+    resTab.click();
+    assert.equal(resPopover.hidden, false);
+    assert.equal(flowPopover.hidden, true);
+    assert.equal(flowTab.getAttribute("aria-expanded"), "false");
+
+    dom.document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    assert.equal(resPopover.hidden, true);
+    assert.equal(resTab.getAttribute("aria-expanded"), "false");
+
+    resTab.click();
+    const node = dom.document.querySelector(".node");
+    assert.ok(node);
+    node.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+    assert.equal(resPopover.hidden, true);
+
+    resTab.click();
+    dom.document.body.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+    assert.equal(resPopover.hidden, true);
+    assert.deepEqual(dom.errors, []);
+  } finally {
+    dom.close();
+  }
+
+  const unchanged = renderHtml(
+    await layoutDiff(
+      diffModel(
+        model({ id: "A", type: "start", label: "A", properties: {} }),
+        model({ id: "A", type: "start", label: "A", properties: {} }),
+      ),
+    ),
+  );
+  assert.ok(!unchanged.includes('id="resources-tab"'));
+  assert.ok(!unchanged.includes("resources</span>"));
+});
+
+test("element filters keep document order for numbered filterLogic and sort for and/or", async () => {
+  const filterA =
+    "<filters><field>A</field><operator>EqualTo</operator><value><stringValue>1</stringValue></value></filters>";
+  const filterB =
+    "<filters><field>B</field><operator>EqualTo</operator><value><stringValue>2</stringValue></value></filters>";
+  const elementXml = (logic: string | undefined, body: string) =>
+    `<Flow xmlns="http://soap.sforce.com/2006/04/metadata">
+      <start>
+        <locationX>0</locationX>
+        <locationY>0</locationY>
+        <connector><targetReference>Get_Thing</targetReference></connector>
+      </start>
+      <recordLookups>
+        <name>Get_Thing</name>
+        <object>Thing__c</object>
+        <storeOutputAutomatically>true</storeOutputAutomatically>
+        ${logic === undefined ? "" : `<filterLogic>${logic}</filterLogic>`}
+        ${body}
+      </recordLookups>
+    </Flow>`;
+  const diffFor = async (logic: string | undefined, beforeBody: string, afterBody: string) =>
+    diffModel(
+      buildModel(await parseXml(elementXml(logic, beforeBody))),
+      buildModel(await parseXml(elementXml(logic, afterBody))),
+    );
+
+  // Order is irrelevant for bare and/or (and an absent filterLogic defaults to and), so a reorder is silent.
+  for (const logic of [undefined, "and", "AND", "or"]) {
+    const diff = await diffFor(logic, filterA + filterB, filterB + filterA);
+    assert.equal(diff.summary.modifiedNodes, 0, `filters reorder with filterLogic=${String(logic)} is ignored`);
+    assert.equal(diff.nodes.find((n) => n.id === "Get_Thing")?.status, "unchanged");
+  }
+
+  // A numbered filterLogic refers to filters by position, so a reorder is a real change.
+  for (const logic of ["1 AND 2", "2 AND 1", "1 OR 2", "(1 AND 2) OR 3"]) {
+    const diff = await diffFor(logic, filterA + filterB, filterB + filterA);
+    assert.equal(diff.summary.modifiedNodes, 1, `filters reorder with filterLogic=${logic} is reported`);
+    const node = diff.nodes.find((n) => n.id === "Get_Thing");
+    assert.equal(node?.status, "modified");
+    assert.deepEqual(
+      node?.changes?.map((c) => c.path),
+      ["filters[0].field", "filters[0].value.stringValue", "filters[1].field", "filters[1].value.stringValue"],
+    );
+  }
+
+  // Growing a numbered filter list reports the added entry at its own path, not a replaced array.
+  const grown = await diffFor("1 AND 2", filterA, filterA + filterB);
+  assert.deepEqual(
+    grown.nodes.find((n) => n.id === "Get_Thing")?.changes?.map((c) => c.path),
+    ["filters[1]"],
+  );
+
+  // Changing only filterLogic is reported on its own.
+  const logicChanged = diffModel(
+    buildModel(await parseXml(elementXml("and", filterA + filterB))),
+    buildModel(await parseXml(elementXml("1 AND 2", filterA + filterB))),
+  );
+  assert.deepEqual(
+    logicChanged.nodes.find((n) => n.id === "Get_Thing")?.changes?.map((c) => c.path),
+    ["filterLogic"],
+  );
 });

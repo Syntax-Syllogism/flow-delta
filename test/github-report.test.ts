@@ -352,7 +352,45 @@ test("main() posts a comment for an attribute-only diff (no node/edge changes)",
 
   const posted = requests.find((request) => request.method === "POST");
   assert.ok(posted);
-  assert.match(JSON.parse(posted?.body ?? "{}").body, /\+0 \/ −0 \/ ~1 \| \[View\]/);
+  assert.match(JSON.parse(posted?.body ?? "{}").body, /\+0 \/ −0 \/ ~1 \| \+0 \/ −0 \/ ~0 \| \[View\]/);
+});
+
+test("main() posts and preserves a GitHub comment for a resource-only diff", async () => {
+  const inputDir = writeFixtureDir({
+    "resource.diff.json": diffFixture({ addedResources: 1, removedResources: 2, modifiedResources: 3 }),
+  });
+  const eventPath = writeEventFile({ pull_request: { number: 42, head: { sha: "event-head" } } });
+  for (const existing of [false, true]) {
+    const requests: Array<{ url: string; method: string; body?: string }> = [];
+    await withEnv(
+      {
+        GITHUB_EVENT_PATH: eventPath,
+        GITHUB_REPOSITORY: "acme/flow-lens",
+        GITHUB_RUN_ID: "9",
+        GITHUB_TOKEN: "secret",
+      },
+      () =>
+        withFetch(
+          async (input, init = {}) => {
+            requests.push({
+              url: String(input),
+              method: init.method ?? "GET",
+              body: typeof init.body === "string" ? init.body : undefined,
+            });
+            if (String(input).includes("/comments?")) {
+              return jsonResponse(existing ? [{ id: 7, body: "<!-- FlowDelta:report -->\nold" }] : []);
+            }
+            return jsonResponse({ id: 7 });
+          },
+          () => runMain(["--in", inputDir]),
+        ),
+    );
+    const write = requests.find((request) => request.method === (existing ? "PATCH" : "POST"));
+    assert.ok(write);
+    const body = JSON.parse(write.body ?? "{}").body as string;
+    assert.doesNotMatch(body, /No Flow changes/);
+    assert.match(body, /\+0 \/ −0 \/ ~0 \| \+0 \/ −0 \| \+0 \/ −0 \/ ~0 \| \+1 \/ −2 \/ ~3 \| \[View\]/);
+  }
 });
 
 for (const [product, run] of [
@@ -435,9 +473,11 @@ for (const [product, run] of [
       const viewUrl = manifest ? hostUrl : published ? prUrl : runUrl;
       const links = `[View](${viewUrl})${manifest && published ? ` · [PR artifact](${prUrl})` : ""}`;
       const columns = flow
-        ? "| Flow | Nodes (+/-/~) | Edges (+/-) | Flow Attributes (+/-/~) | Diff |"
+        ? "| Flow | Nodes (+/-/~) | Edges (+/-) | Flow Attributes (+/-/~) | Resources (+/-/~) | Diff |"
         : "| Page | Components (+/–/~) | Regions (+/–/~) | Page Attributes (+/-/~) | Diff |";
-      const row = flow ? "| Test Flow | +1 / −0 / ~0 | +0 / −0" : "| Test Page | +1 / −0 / ~0 | +0 / −0 / ~0";
+      const row = flow
+        ? "| Test Flow | +1 / −0 / ~0 | +0 / −0 | +0 / −0 / ~0"
+        : "| Test Page | +1 / −0 / ~0 | +0 / −0 / ~0";
       assert.deepEqual(methods, ["PUT", "GET", "POST"]);
       assert.equal(warn.mock.callCount(), published ? 0 : 1);
       assert.equal(
@@ -448,7 +488,7 @@ for (const [product, run] of [
           `## 🔍 ${product} — 1 ${flow ? "flow" : "page"} changed`,
           "",
           columns,
-          "| --- | ---: | ---: | ---: | --- |",
+          flow ? "| --- | ---: | ---: | ---: | ---: | --- |" : "| --- | ---: | ---: | ---: | --- |",
           `${row} | +0 / −0 / ~0 | ${links} |`,
           "",
           "Commit: \`1234567\`",
@@ -525,6 +565,9 @@ function diffFixture(
     addedEdges: number;
     removedEdges: number;
     changedFlowAttributes: number;
+    addedResources: number;
+    removedResources: number;
+    modifiedResources: number;
   }>,
   flowChanges?: Array<{ path: string; before: unknown; after: unknown }>,
 ) {
@@ -538,6 +581,9 @@ function diffFixture(
       addedEdges: 0,
       removedEdges: 0,
       changedFlowAttributes: 0,
+      addedResources: 0,
+      removedResources: 0,
+      modifiedResources: 0,
       ...summaryOverrides,
     },
     ...(flowChanges ? { flowChanges } : {}),

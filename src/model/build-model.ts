@@ -13,7 +13,7 @@ const EDGE_KEYS = new Set([
 
 const TOP_LEVEL_KEYS = new Set(["name", "label", "locationX", "locationY", "elementSubtype", "diffStatus"]);
 
-const UNORDERED_ARRAY_KEYS = new Set([
+export const UNORDERED_ARRAY_KEYS = new Set([
   "capabilityTypes",
   "choiceReferences",
   "dataTypeMappings",
@@ -77,7 +77,7 @@ export function buildModel(parsed: ParsedFlow): GraphModel {
 }
 
 export function emptyModel(flowName = "(unknown)", label = "(unknown)"): GraphModel {
-  return { flowName, label, nodes: [], edges: [] };
+  return { flowName, label, nodes: [], edges: [], resources: [] };
 }
 
 interface ModelTransition extends Transition {
@@ -197,14 +197,15 @@ function toEdge(transition: ModelTransition): GraphEdge {
   };
 }
 
-function stripNodeProperties(value: unknown, topLevel = false): unknown {
+export function stripNodeProperties(value: unknown, topLevel = false): unknown {
   if (Array.isArray(value)) {
-    return value.map((item) => stripNodeProperties(item));
+    return value.map((item) => stripNodeProperties(item, false));
   }
   if (!isPlainObject(value)) {
     return value;
   }
 
+  const preserveFilterOrder = hasCustomFilterLogic(value);
   const result: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(value)) {
     if (topLevel && TOP_LEVEL_KEYS.has(key)) {
@@ -213,18 +214,30 @@ function stripNodeProperties(value: unknown, topLevel = false): unknown {
     if (EDGE_KEYS.has(key)) {
       continue;
     }
-    if (Array.isArray(entry) && UNORDERED_ARRAY_KEYS.has(key)) {
+    if (Array.isArray(entry) && UNORDERED_ARRAY_KEYS.has(key) && !(preserveFilterOrder && key === "filters")) {
       result[key] = normalizeUnorderedArray(entry);
       continue;
     }
-    result[key] = stripNodeProperties(entry);
+    result[key] = stripNodeProperties(entry, false);
   }
   return result;
 }
 
+// A numbered `filterLogic` such as `1 AND 2` refers to filters by position, so their
+// document order is meaningful. Bare `and`/`or` (and an absent filterLogic, whose default
+// is `and`) do not depend on order, so those filters are sorted like other unordered arrays.
+function hasCustomFilterLogic(value: Record<string, unknown>): boolean {
+  const logic = value.filterLogic;
+  if (typeof logic !== "string") {
+    return false;
+  }
+  const normalized = logic.trim().toLowerCase();
+  return normalized !== "and" && normalized !== "or";
+}
+
 function normalizeUnorderedArray(items: unknown[]): unknown[] {
   return items
-    .map((item) => stripNodeProperties(item))
+    .map((item) => stripNodeProperties(item, false))
     .sort((left, right) => stableStringify(left).localeCompare(stableStringify(right)));
 }
 

@@ -28,7 +28,7 @@ detection and interactive selection. For unattended setup, pass `--yes`
 the files it will replace. Without a terminal, setup stops before writing
 anything unless `--yes` is passed.
 
-Setup uses Node.js 24 or newer to copy the skill bundled with the package
+Setup uses Node.js 22 or newer to copy the skill bundled with the package
 directly into the project's skills directory. Codex uses
 `.agents/skills/<executable>/SKILL.md` and Claude Code uses
 `.claude/skills/<executable>/SKILL.md`. The copy needs no installer download
@@ -87,7 +87,7 @@ The org form uses the highest active version, or the highest version if none is 
 
 ## Output contracts
 
-- `--format json` prints one document with schema ID `flow-delta/compact@1`. In an as-built snapshot, walk `edges` to follow control flow. See [CLI output for scripts and agents](cli.md#output-for-scripts-and-agents---format).
+- `--format json` prints one document with schema ID `flow-delta/compact@1`. In an as-built snapshot, walk `edges` to follow control flow. A comparison can change only flow resources (formulas, variables, and so on), so read `resourceChanges` as well as `nodes` and `edges`. See [CLI output for scripts and agents](cli.md#output-for-scripts-and-agents---format).
 - `--json` writes a `<stem>.diff.json` artifact in the [FlowDiff](data-model.md#flowdiff) format used by the CI reporters.
 - `--format md` prints a readable change report or execution outline. Use compact JSON for parsing.
 

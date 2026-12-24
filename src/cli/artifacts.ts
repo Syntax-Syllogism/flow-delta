@@ -4,6 +4,7 @@ import { FlowParser } from "../parser/flow_parser.ts";
 import { buildModel } from "../model/build-model.ts";
 import type { GraphModel } from "../model/graph-model.ts";
 import { extractFlowHeader } from "../model/flow-header.ts";
+import { extractFlowResources } from "../model/flow-resources.ts";
 import type { FlowDiff } from "../diff/diff-model.ts";
 import type { CompactSource } from "../render/compact.ts";
 import { layoutDiff } from "../render/layout.ts";
@@ -30,6 +31,7 @@ async function parseXml(xml: string) {
 export async function buildModelWithHeader(xml: string): Promise<GraphModel> {
   const model = buildModel(await parseXml(xml));
   model.header = await extractFlowHeader(xml);
+  model.resources = await extractFlowResources(xml);
   return model;
 }
 
@@ -52,7 +54,7 @@ function formatArtifactSummary(diff: FlowDiff): string {
   if (diff.mode === "snapshot") {
     return `${diff.flowName}: ${diff.nodes.length} ${diff.nodes.length === 1 ? "element" : "elements"}, ${diff.edges.length} ${diff.edges.length === 1 ? "connector" : "connectors"}`;
   }
-  return `${diff.flowName}: nodes ${diff.summary.addedNodes} added, ${diff.summary.removedNodes} deleted, ${diff.summary.modifiedNodes} modified; edges ${diff.summary.addedEdges} added, ${diff.summary.removedEdges} deleted${formatFlowAttributeSummary(diff.flowChanges)}`;
+  return `${diff.flowName}: nodes ${diff.summary.addedNodes} added, ${diff.summary.removedNodes} deleted, ${diff.summary.modifiedNodes} modified; edges ${diff.summary.addedEdges} added, ${diff.summary.removedEdges} deleted${formatFlowAttributeSummary(diff.flowChanges)}${formatResourceSummary(diff.resourceChanges)}`;
 }
 
 function formatFlowAttributeSummary(flowChanges: FlowDiff["flowChanges"]): string {
@@ -60,4 +62,11 @@ function formatFlowAttributeSummary(flowChanges: FlowDiff["flowChanges"]): strin
     return "";
   }
   return `; flow attributes: ${flowChanges.length} changed (${flowChanges.map((change) => change.path).join(", ")})`;
+}
+
+function formatResourceSummary(resourceChanges: FlowDiff["resourceChanges"]): string {
+  if (!resourceChanges || resourceChanges.length === 0) {
+    return "";
+  }
+  return `; resources: ${resourceChanges.length} changed (${resourceChanges.map((resource) => `${resource.kind} ${resource.name}`).join(", ")})`;
 }

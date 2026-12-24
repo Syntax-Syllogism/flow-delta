@@ -1,4 +1,5 @@
 import type { FlowHeader } from "./flow-header.ts";
+import type { FlowResource } from "./flow-resources.ts";
 
 export type NodeType =
   | "start"
@@ -43,6 +44,7 @@ export interface GraphModel {
   label: string;
   processType?: string;
   header?: FlowHeader;
+  resources?: FlowResource[];
   nodes: GraphNode[];
   edges: GraphEdge[];
 }

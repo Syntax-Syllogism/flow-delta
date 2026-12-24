@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -188,6 +188,71 @@ function jsonResponse(body: unknown, status = 200): Response {
     },
   });
 }
+
+test("FlowDelta posts and preserves a GitLab note for a resource-only diff", async (t) => {
+  const inputDir = mkdtempSync(join(tmpdir(), "flow-delta-gitlab-resource-"));
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    rmSync(inputDir, { recursive: true, force: true });
+  });
+  writeFileSync(
+    join(inputDir, "resource.diff.json"),
+    JSON.stringify({
+      flowName: "Resource Flow",
+      summary: {
+        addedNodes: 0,
+        removedNodes: 0,
+        modifiedNodes: 0,
+        addedEdges: 0,
+        removedEdges: 0,
+        changedFlowAttributes: 0,
+        addedResources: 1,
+        removedResources: 0,
+        modifiedResources: 2,
+      },
+    }),
+  );
+  for (const existing of [false, true]) {
+    const writes: { method: string; body: string }[] = [];
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      if (init?.method) {
+        writes.push({ method: init.method, body: JSON.parse(String(init.body)).body });
+        return jsonResponse({ id: 7 });
+      }
+      if (url.endsWith("/user")) return jsonResponse({ id: 42 });
+      return jsonResponse(existing ? [{ id: 7, body: "<!-- FlowDelta:report -->\nold", author: { id: 42 } }] : []);
+    };
+    await main([
+      "--in",
+      inputDir,
+      "--api-url",
+      "https://gitlab.example.com/api/v4",
+      "--project-id",
+      "1",
+      "--mr-iid",
+      "2",
+      "--project-url",
+      "https://gitlab.example.com/acme/project",
+      "--job-id",
+      "3",
+      "--token",
+      "secret",
+    ]);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].method, existing ? "PUT" : "POST");
+    assert.doesNotMatch(writes[0].body, /No Flow changes/);
+    assert.match(
+      writes[0].body,
+      /\| Flow \| Nodes \(\+\/-\/~\) \| Edges \(\+\/-\) \| Flow Attributes \(\+\/-\/~\) \| Resources \(\+\/-\/~\) \| Diff \|/,
+    );
+    assert.match(
+      writes[0].body,
+      /Resource Flow \| \+0 \/ −0 \/ ~0 \| \+0 \/ −0 \| \+0 \/ −0 \/ ~0 \| \+1 \/ −0 \/ ~2 \| \[View\]/,
+    );
+  }
+});
 
 test("Gitlab reporters expose setup help before attempting to post a comment", async (t) => {
   const log = t.mock.method(console, "log", () => {});

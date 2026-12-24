@@ -22,17 +22,21 @@ export function renderHtml(layout: LayoutedFlow): string {
     s.addedEdges + s.removedEdges > 0
       ? `<span class="sep">·</span><span class="stat edges">+${s.addedEdges}/−${s.removedEdges} edges</span>`
       : "";
+  const resourceStat =
+    s.addedResources + s.removedResources + s.modifiedResources > 0
+      ? `<span class="sep">·</span><span class="stat resources">+${s.addedResources}/−${s.removedResources}/~${s.modifiedResources} resources</span>`
+      : "";
   const metaHtml = snapshotMode
     ? renderSnapshotMeta(layout)
     : `${stat(s.addedNodes, "added", "added")}<span class="sep">·</span>` +
       `${stat(s.removedNodes, "deleted", "deleted")}<span class="sep">·</span>` +
-      `${stat(s.modifiedNodes, "modified", "modified")}${edgeStat}` +
+      `${stat(s.modifiedNodes, "modified", "modified")}${edgeStat}${resourceStat}` +
       `<div class="legend"><span class="added">Added</span><span class="deleted">Deleted</span><span class="modified">Modified</span><span class="unchanged">Unchanged</span></div>`;
   const { x, y, width, height } = fitViewBoxRect({ x: 0, y: 0, width: layout.width, height: layout.height });
   const viewBox = `${x} ${y} ${width} ${height}`;
   const flowBannerHtml = snapshotMode
     ? renderSnapshotFacts(layout.diff.snapshotMeta)
-    : renderFlowBanner(layout.diff.flowChanges);
+    : renderDiffBanners(layout.diff.flowChanges, layout.diff.resourceChanges);
   const svgAccessibleName = snapshotMode ? "Flow snapshot" : "Flow diff";
   const contentHtml = `<svg id="flow-svg" viewBox="${viewBox}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${svgAccessibleName}">
     <defs>
@@ -122,7 +126,7 @@ function renderSnapshotFacts(meta: LayoutedFlow["diff"]["snapshotMeta"]): string
     ["API version", meta.apiVersion],
     ["Run in mode", meta.runInMode],
   ].filter((fact): fact is [string, string] => fact[1] !== undefined && fact[1] !== "");
-  return `<button type="button" id="flow-tab" class="flow-tab snapshot" aria-expanded="false" aria-controls="flow-popover"><span class="flow-tab-dot"></span>Flow facts<span class="flow-tab-chev">▾</span></button><div id="flow-popover" class="flow-popover" role="region" aria-label="Flow facts" hidden><div class="flow-popover-head">Flow facts</div><div class="flow-popover-body"><div class="flow-banner-list">${facts.map(([label, value]) => `<div class="flow-change-row"><div class="flow-change-label">${escapeHtml(label)}</div><div class="flow-change-value">${escapeHtml(value)}</div></div>`).join("")}</div></div></div>`;
+  return `<div class="canvas-overlay"><div class="canvas-tabs"><button type="button" id="flow-tab" class="flow-tab snapshot" aria-expanded="false" aria-controls="flow-popover"><span class="flow-tab-dot"></span>Flow facts<span class="flow-tab-chev">▾</span></button></div><div id="flow-popover" class="flow-popover" role="region" aria-label="Flow facts" hidden><div class="flow-popover-head">Flow facts</div><div class="flow-popover-body"><div class="flow-banner-list">${facts.map(([label, value]) => `<div class="flow-change-row"><div class="flow-change-label">${escapeHtml(label)}</div><div class="flow-change-value">${escapeHtml(value)}</div></div>`).join("")}</div></div></div></div>`;
 }
 
 function renderProvenanceFooter(meta: LayoutedFlow["diff"]["snapshotMeta"]): string {
@@ -131,8 +135,20 @@ function renderProvenanceFooter(meta: LayoutedFlow["diff"]["snapshotMeta"]): str
   return `<footer class="provenance">${escapeHtml(meta.flowName ?? meta.label)}${version} · ${escapeHtml(meta.source)} · Generated ${escapeHtml(meta.generatedAt)} · FlowDelta ${escapeHtml(meta.toolVersion)}</footer>`;
 }
 
-function renderFlowBanner(changes: LayoutedFlow["diff"]["flowChanges"]): string {
-  if (!changes || changes.length === 0) return "";
+function renderDiffBanners(
+  flowChanges: LayoutedFlow["diff"]["flowChanges"],
+  resourceChanges: LayoutedFlow["diff"]["resourceChanges"],
+): string {
+  const flowBanner = renderFlowBanner(flowChanges);
+  const resourcesBanner = renderResourcesBanner(resourceChanges);
+  if (!flowBanner && !resourcesBanner) return "";
+  const tabs = [flowBanner?.tab, resourcesBanner?.tab].filter(Boolean).join("");
+  const popovers = [flowBanner?.popover, resourcesBanner?.popover].filter(Boolean).join("");
+  return `<div class="canvas-overlay"><div class="canvas-tabs">${tabs}</div>${popovers}</div>`;
+}
+
+function renderFlowBanner(changes: LayoutedFlow["diff"]["flowChanges"]): { tab: string; popover: string } | null {
+  if (!changes || changes.length === 0) return null;
   const statusChange = changes.find((change) => change.path === "status");
   const kind = statusChange ? getStatusKind(statusChange.before, statusChange.after) : "neutral";
   const callout = statusChange ? renderStatusCallout(statusChange.before, statusChange.after, kind) : "";
@@ -141,7 +157,47 @@ function renderFlowBanner(changes: LayoutedFlow["diff"]["flowChanges"]): string 
     statusChange && kind !== "neutral"
       ? `${kind === "deactivated" ? "Deactivated" : "Activated"}${count > 1 ? ` · ${count} changes` : ""}`
       : `${count} flow-level ${count === 1 ? "change" : "changes"}`;
-  return `<button type="button" id="flow-tab" class="flow-tab ${kind}" aria-expanded="false" aria-controls="flow-popover"><span class="flow-tab-dot"></span>${escapeHtml(tabLabel)}<span class="flow-tab-chev">▾</span></button><div id="flow-popover" class="flow-popover" role="region" aria-label="Flow-level changes" hidden><div class="flow-popover-head">Flow-level changes</div><div class="flow-popover-body">${callout}<div class="flow-banner-list">${changes.map((change) => `<div class="flow-change-row"><div class="flow-change-label">${escapeHtml(humanizePath(change.path))}</div><div class="flow-change-value">${renderValueDelta(change.before, change.after)}</div></div>`).join("")}</div></div></div>`;
+  return {
+    tab: `<button type="button" id="flow-tab" class="flow-tab ${kind}" aria-expanded="false" aria-controls="flow-popover"><span class="flow-tab-dot"></span>${escapeHtml(tabLabel)}<span class="flow-tab-chev">▾</span></button>`,
+    popover: `<div id="flow-popover" class="flow-popover" role="region" aria-label="Flow-level changes" hidden><div class="flow-popover-head">Flow-level changes</div><div class="flow-popover-body">${callout}<div class="flow-banner-list">${changes.map((change) => `<div class="flow-change-row"><div class="flow-change-label">${escapeHtml(humanizePath(change.path))}</div><div class="flow-change-value">${renderValueDelta(change.before, change.after)}</div></div>`).join("")}</div></div></div>`,
+  };
+}
+
+function renderResourcesBanner(
+  resources: LayoutedFlow["diff"]["resourceChanges"],
+): { tab: string; popover: string } | null {
+  if (!resources || resources.length === 0) return null;
+  const count = resources.length;
+  const statusLabel = { added: "Added", deleted: "Deleted", modified: "Modified" } as const;
+  const statusClass = { added: "added", deleted: "removed", modified: "modified" } as const;
+  const entriesHtml = resources
+    .map((resource) => {
+      let rows = "";
+      if (resource.status === "modified") {
+        rows = (resource.changes ?? [])
+          .map(
+            (change) =>
+              `<div class="flow-change-row"><div class="flow-change-label">${escapeHtml(humanizePath(change.path))}</div><div class="flow-change-value">${renderValueDelta(change.before, change.after)}</div></div>`,
+          )
+          .join("");
+      } else {
+        const snapshot = resource.status === "added" ? resource.after : resource.before;
+        const valClass = resource.status === "added" ? "ins" : "del";
+        rows = Object.entries(snapshot ?? {})
+          .sort(([left], [right]) => left.localeCompare(right))
+          .map(
+            ([key, value]) =>
+              `<div class="flow-change-row"><div class="flow-change-label">${escapeHtml(humanizePath(key))}</div><div class="flow-change-value"><span class="val ${valClass}">${escapeHtml(formatValue(value))}</span></div></div>`,
+          )
+          .join("");
+      }
+      return `<div class="resource-entry ${resource.status}"><div class="resource-entry-head"><span class="change-kind ${statusClass[resource.status]}">${statusLabel[resource.status]}</span><span class="resource-kind">${escapeHtml(resource.kind)}</span><span class="resource-name">${escapeHtml(resource.name)}</span></div><div class="flow-banner-list">${rows}</div></div>`;
+    })
+    .join("");
+  return {
+    tab: `<button type="button" id="resources-tab" class="flow-tab resources" aria-expanded="false" aria-controls="resources-popover"><span class="flow-tab-dot"></span>Resources (${count})<span class="flow-tab-chev">▾</span></button>`,
+    popover: `<div id="resources-popover" class="flow-popover resources-popover" role="region" aria-label="Resource changes" hidden><div class="flow-popover-head">Resource changes</div><div class="flow-popover-body">${entriesHtml}</div></div>`,
+  };
 }
 
 function getStatusKind(before: unknown, after: unknown): "deactivated" | "activated" | "neutral" {
@@ -166,7 +222,9 @@ function renderValueDelta(before: unknown, after: unknown): string {
   return `<span class="val del">${escapeHtml(formatValue(before))}</span><span class="arrow">-></span><span class="val ins">${escapeHtml(formatValue(after))}</span>`;
 }
 function formatValue(value: unknown): string {
-  return value === undefined ? "(missing)" : String(value);
+  if (value === undefined) return "(missing)";
+  if (value !== null && typeof value === "object") return JSON.stringify(value, null, 2);
+  return String(value);
 }
 function renderEdge(edge: LayoutedFlow["edges"][number]): string {
   const d = edgePath(edge.sections);

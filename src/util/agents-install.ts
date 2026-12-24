@@ -18,7 +18,7 @@ import { packageDirectory } from "./version.ts";
 
 const instructions = {
   "flow-delta":
-    "Compare Salesforce Flows with `--old/--new`, Git refs, or org versions. Use `--format md` for reading, `--format json` for compact JSON, and `--as-built --format md` to explain one version. For CI reporters, write artifacts with `--json`.",
+    "Compare Salesforce Flows with `--old/--new`, Git refs, or org versions. Use `--format md` for reading, `--format json` for compact JSON, and `--as-built --format md` to explain one version. Read `resourceChanges` as well as `nodes` and `edges` in compact JSON comparisons. For CI reporters, write artifacts with `--json`.",
   "flexipage-delta":
     "Compare Lightning page metadata with `--old/--new` or `--from/--to/--repo`. Review the generated HTML, or use `--json` to also write structured diffs for automation and CI.",
   "flow-delta-github":

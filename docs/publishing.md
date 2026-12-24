@@ -11,7 +11,7 @@ The npm version lifecycle synchronizes the GitHub Actions example's caret pin wi
 
 ## Build
 
-`npm run build` runs [`scripts/build.mjs`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.13.0/scripts/build.mjs), which bundles the six CLI and reporter entrypoints:
+`npm run build` runs [`scripts/build.mjs`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.0/scripts/build.mjs), which bundles the six CLI and reporter entrypoints:
 
 - `dist/cli.js`
 - `dist/gitlab-report.js`

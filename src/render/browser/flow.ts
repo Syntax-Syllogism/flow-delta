@@ -22,12 +22,16 @@ const nodeElements = new Map(
 const edgeElements = new Map(
   [...document.querySelectorAll<SVGPathElement>(".edge")].map((edge) => [edge.dataset.edgeId, edge]),
 );
-const flowTab = document.getElementById("flow-tab");
-const flowPopover = document.getElementById("flow-popover");
-function closeFlowPopover() {
-  if (!flowTab || !flowPopover || flowPopover.hidden) return;
-  flowTab.setAttribute("aria-expanded", "false");
-  flowPopover.hidden = true;
+const popovers = [
+  { tab: document.getElementById("flow-tab"), panel: document.getElementById("flow-popover") },
+  { tab: document.getElementById("resources-tab"), panel: document.getElementById("resources-popover") },
+].filter((entry): entry is { tab: HTMLElement; panel: HTMLElement } => Boolean(entry.tab && entry.panel));
+function closePopovers(except?: HTMLElement) {
+  for (const entry of popovers) {
+    if (entry.panel === except || entry.panel.hidden) continue;
+    entry.tab.setAttribute("aria-expanded", "false");
+    entry.panel.hidden = true;
+  }
 }
 const viewBox = svg.viewBox.baseVal;
 let dragStart: { x: number; y: number; viewBox: { x: number; y: number } } | null = null;
@@ -153,13 +157,13 @@ document.addEventListener("flowdelta:view-mode", (event) => applyView((event as 
 document.querySelectorAll<SVGGElement>(".node").forEach((node) => {
   node.addEventListener("click", (event) => {
     event.stopPropagation();
-    closeFlowPopover();
+    closePopovers();
     if (node.dataset.nodeId) selectNode(node.dataset.nodeId);
   });
   node.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
-    closeFlowPopover();
+    closePopovers();
     if (node.dataset.nodeId) selectNode(node.dataset.nodeId);
   });
 });
@@ -197,21 +201,32 @@ svg.addEventListener("pointerup", () => {
 svg.addEventListener("pointercancel", () => {
   dragStart = null;
 });
-if (flowTab && flowPopover) {
-  flowTab.addEventListener("click", (event) => {
-    event.stopPropagation();
-    const open = flowPopover.hidden;
-    flowTab.setAttribute("aria-expanded", open ? "true" : "false");
-    flowPopover.hidden = !open;
-  });
+if (popovers.length > 0) {
+  for (const entry of popovers) {
+    entry.tab.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const open = entry.panel.hidden;
+      closePopovers(entry.panel);
+      entry.tab.setAttribute("aria-expanded", open ? "true" : "false");
+      entry.panel.hidden = !open;
+    });
+  }
   document.addEventListener("click", (event) => {
-    if (!flowPopover.hidden && event.target instanceof Node && !flowPopover.contains(event.target)) closeFlowPopover();
+    if (!(event.target instanceof Node)) return;
+    const target = event.target;
+    for (const entry of popovers) {
+      if (!entry.panel.hidden && !entry.panel.contains(target) && !entry.tab.contains(target)) {
+        entry.tab.setAttribute("aria-expanded", "false");
+        entry.panel.hidden = true;
+      }
+    }
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !flowPopover.hidden) {
-      closeFlowPopover();
-      flowTab.focus();
-    }
+    if (event.key !== "Escape") return;
+    const openEntry = popovers.find((entry) => !entry.panel.hidden);
+    if (!openEntry) return;
+    closePopovers();
+    openEntry.tab.focus();
   });
 }
 applyView("all");

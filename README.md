@@ -89,7 +89,7 @@ agent selection and confirmation when you omit `--agent` and `--yes`.
 
 Use one input mode per command. Conflicting mode flags exit with code `1`. Git comparisons warn when a pattern matches neither ref.
 
-Use `--format md` for a readable report or `--format json` for structured output. Both print to stdout without writing report files by default.
+Use `--format md` for a readable report or `--format json` for structured output (`flow-delta/compact@1`). Both print to stdout without writing report files by default. In compact JSON, a comparison can change only flow resources (formulas, variables, and so on), so read `resourceChanges` as well as `nodes` and `edges`.
 
 ```bash
 flow-delta --repo . --from origin/main --to HEAD --path 'force-app/**/*.flow-meta.xml' --changed-only --format md

@@ -89,7 +89,7 @@ This shouldn't happen. The [canonicalization rules](architecture.md#invariants-t
 
 1. **Check canonicalization.** `deepDiff` works on `node.properties` after stripping, so a stripped property can't diff. See `TOP_LEVEL_KEYS` and `EDGE_KEYS` in `build-model.ts`.
 2. **Test `deepDiff` alone.** If it doesn't return the deltas you expect, the problem is in `src/diff/deep-diff.ts`. Look for recursion depth limits or special cases.
-3. **Check for an unordered array.** Arrays in `UNORDERED_ARRAY_KEYS` are sorted during canonicalization, so an order-only change shows nothing. To track reordering, remove the key from the list.
+3. **Check for an unordered array.** Arrays in `UNORDERED_ARRAY_KEYS` are sorted during canonicalization, so an order-only change shows nothing. `filters` under a numbered `filterLogic` are the exception: they stay in document order, so their reorder does show. To track reordering of another key, remove it from the list.
 4. **Read the raw JSON.**
 
    ```bash
@@ -154,7 +154,7 @@ See [ci.md](ci.md#github-actions) for the full GitHub flow. Key checks:
 
 1. **Token and permissions.** The job needs `permissions: pull-requests: write` for `$GITHUB_TOKEN`. On a fork PR, the default `pull_request` token is read-only, so commenting fails there by design. See `ci.md` for the `pull_request_target` caveat.
 2. **PR number.** The reporter makes no API calls if it can't resolve a PR number. For example, the workflow ran on `push` instead of `pull_request`, or `GITHUB_EVENT_PATH` doesn't point at a `pull_request` payload. Pass `--pr <number>` locally to test.
-3. **diff.json files.** As with GitLab, run `flow-delta` first. A run with zero changed diffs (including no `changedFlowAttributes`) is also a no-op, by design.
+3. **diff.json files.** As with GitLab, run `flow-delta` first. A run with zero changed diffs (including no `changedFlowAttributes` or resource changes) is also a no-op, by design.
 4. **Job logs.** Look for GitHub API errors (401, 403, 404) on stderr. PR artifact publishing failures go to stderr and leave the comment intact, with workflow-run links for affected rows. A failed comment request sets the reporter's exit code to 1. Use `continue-on-error: true` to keep the workflow job running.
 5. **Preview settings.** If **View** returns you to the conversation or opens HTML source, check your account's feature preview and artifact display setting. The comment links to the workflow run for downloads when **View** uses a PR artifact. [Reviewer setup](ci.md#reviewer-setup)
 
@@ -170,7 +170,7 @@ See [ci.md](ci.md#github-actions) for the full GitHub flow. Key checks:
 
 2. **Profile the pipeline.** Measure parse, diff, and render time separately. A slow flow usually has many nodes and edges.
 3. **Consider splitting very large flows.** A flow with 500+ nodes lays out slowly. That isn't a bug, and the output is still valid.
-4. **Check your Node version.** Node 24 or later is required. Run `node --version`.
+4. **Check your Node version.** Node 22 or later is required. Run `node --version`.
 
 ## Adding a fixture for your issue
 
