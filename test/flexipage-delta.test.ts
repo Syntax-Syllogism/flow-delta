@@ -1,6 +1,5 @@
 import { strict as assert } from "node:assert";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
@@ -16,13 +15,8 @@ import { main as flexiPageCliMain } from "../src/flexipage-cli.ts";
 import { VIEW_STORAGE_KEY, THEME_STORAGE_KEY } from "../src/render/shell.ts";
 import { renderDom } from "./dom-harness.ts";
 import { assertChromeContract } from "./render-shell-contract.ts";
+import { component, page, region } from "./flexipage-builders.ts";
 
-const page = (body: string, template = "recordHomeTemplateDesktop") =>
-  `<FlexiPage><masterLabel>Contact Record Page</masterLabel><type>RecordPage</type><sobjectType>Contact</sobjectType><template><name>${template}</name></template>${body}</FlexiPage>`;
-const region = (name: string, type: string, items: string, mode = "Replace") =>
-  `<flexiPageRegions><name>${name}</name><type>${type}</type><mode>${mode}</mode>${items}</flexiPageRegions>`;
-const component = (name: string, properties = "") =>
-  `<itemInstances><componentInstance><componentName>${name}</componentName>${properties}</componentInstance></itemInstances>`;
 const componentWithIdentifier = (name: string, identifier: string, properties = "") =>
   `<itemInstances><componentInstance><componentName>${name}</componentName><identifier>${identifier}</identifier>${properties}</componentInstance></itemInstances>`;
 const field = (fieldItem: string, identifier: string, properties = "") =>
@@ -701,6 +695,51 @@ test("FlexiPage CLI file mode writes an offline HTML and JSON artifact", async (
   assert.equal(files.filter((file) => file.endsWith(".diff.json")).length, 1);
 });
 
+const rejectedFlagSets: { name: string; argv: string[]; message: string }[] = [
+  {
+    name: "file and git flags",
+    argv: ["--old", "a", "--new", "b", "--from", "HEAD~1", "--to", "HEAD", "--repo", "."],
+    message: "Conflicting mode flags: --old, --new, --from, --to, --repo.",
+  },
+  {
+    name: "file mode with --path",
+    argv: ["--old", "a", "--new", "b", "--path", "*.xml"],
+    message: "Conflicting mode flags: --old, --new, --path.",
+  },
+  {
+    name: "file mode with --changed-only",
+    argv: ["--old", "a", "--new", "b", "--changed-only"],
+    message: "Conflicting mode flags: --old, --new, --changed-only.",
+  },
+  { name: "only --old", argv: ["--old", "a"], message: "File mode requires both --old and --new" },
+  { name: "only --new", argv: ["--new", "b"], message: "File mode requires both --old and --new" },
+  { name: "an empty --old", argv: ["--old=", "--new", "b"], message: "File mode requires both --old and --new" },
+  ...[["--from", "a"], ["--to", "b"], ["--repo", "."], ["--path", "*.xml"], ["--changed-only"]].map((argv) => ({
+    name: `only ${argv[0]}`,
+    argv,
+    message: "Git mode requires --from, --to, and --repo",
+  })),
+  { name: "no mode flags", argv: [], message: "Specify either --old/--new or --from/--to/--repo" },
+];
+
+for (const { name, argv, message } of rejectedFlagSets) {
+  test(`FlexiPage CLI rejects ${name} without creating the output directory`, async (t) => {
+    const out = join(mkdtempSync(join(tmpdir(), "flexipage-delta-reject-")), "out");
+    const error = t.mock.method(console, "error", () => {});
+    const previousExitCode = process.exitCode;
+    t.after(() => {
+      process.exitCode = previousExitCode;
+    });
+    await flexiPageCliMain([...argv, "--out", out]);
+    assert.equal(process.exitCode, 1);
+    assert.deepEqual(
+      error.mock.calls.map((call) => call.arguments),
+      [[message]],
+    );
+    assert.equal(existsSync(out), false);
+  });
+}
+
 test("on-disk FlexiPage fixtures stay covered by semantic summaries", async () => {
   const expected: Record<string, Record<string, number>> = {
     noop_save: {
@@ -1072,48 +1111,6 @@ test("unreferenced GUID facets canonicalize by content", async () => {
   assert.equal(diff.summary.addedRegions, 0);
   assert.equal(diff.summary.removedRegions, 0);
 });
-
-test("CLI git mode applies the default FlexiPage path pattern", async () => {
-  const repo = mkdtempSync(join(tmpdir(), "flexipage-delta-git-"));
-  const out = mkdtempSync(join(tmpdir(), "flexipage-delta-out-"));
-  const relative = "force-app/main/default/flexipages/Contact.flexipage-meta.xml";
-  const absolute = join(repo, relative);
-  const oldXml = page(region("main", "Region", component("A")));
-  const newXml = page(region("main", "Region", component("A") + component("B")));
-  mkdirSync(join(repo, "force-app", "main", "default", "flexipages"), { recursive: true });
-  writeFileSync(absolute, oldXml, "utf8");
-  writeFileSync(join(repo, "force-app/main/default/flexipages/ignored.xml"), "not a FlexiPage", "utf8");
-  git(repo, ["init", "-q"]);
-  git(repo, ["config", "user.email", "test@example.com"]);
-  git(repo, ["config", "user.name", "test"]);
-  git(repo, ["add", "."]);
-  git(repo, ["commit", "-m", "old"]);
-  const from = git(repo, ["rev-parse", "HEAD"]);
-  writeFileSync(absolute, newXml, "utf8");
-  git(repo, ["add", "."]);
-  git(repo, ["commit", "-m", "new"]);
-  const to = git(repo, ["rev-parse", "HEAD"]);
-  await flexiPageCliMain(["--from", from, "--to", to, "--repo", repo, "--changed-only", "--out", out, "--json"]);
-  const diffFile = readdirSync(out).find((file) => file.endsWith(".diff.json"));
-  assert.ok(diffFile);
-  assert.deepEqual(
-    JSON.parse(readFileSync(join(out, diffFile!), "utf8")),
-    diffPage(await parseFlexiPage(oldXml), await parseFlexiPage(newXml)),
-  );
-});
-
-function git(repo: string, args: string[]): string {
-  return execFileSync("git", ["-C", repo, ...args], {
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  }).trim();
-}
 
 function geometrySlots(geometry: TemplateGeometry): string[] {
   return geometry.rows.flatMap((row) =>

@@ -104,3 +104,166 @@ test("multiple start nodes walk in model order and a startless graph lists its r
 test("a broken connector still fails parsing", async () => {
   await assert.rejects(fixtureOutline("parse/missing_transition_node.flow-meta.xml"), /Could not find connected node/);
 });
+
+test("decision branches render rule conditions, one default, repeated defaults and fallback labels", () => {
+  const model: GraphModel = {
+    flowName: "Decision Branches",
+    label: "Decision Branches",
+    nodes: [
+      { id: "START", label: "Start", type: "start", properties: {} },
+      {
+        id: "DECIDE",
+        label: "Decide",
+        type: "decision",
+        properties: {
+          defaultConnectorLabel: "Fallback",
+          rules: [
+            {
+              label: "Premium",
+              conditionLogic: "and",
+              conditions: [
+                { leftValueReference: "Status", operator: "EqualTo", rightValue: { stringValue: "Gold" } },
+                { leftValueReference: "Tier", operator: "NotEqualTo", rightValue: { stringValue: "Basic" } },
+              ],
+            },
+          ],
+        },
+      },
+      { id: "A", label: "A", type: "screen", properties: {} },
+      { id: "B", label: "B", type: "screen", properties: {} },
+      { id: "C", label: "C", type: "screen", properties: {} },
+      { id: "D", label: "D", type: "screen", properties: {} },
+    ],
+    edges: [
+      { id: "START->DECIDE", source: "START", target: "DECIDE", kind: "normal" },
+      { id: "DECIDE->A", source: "DECIDE", target: "A", kind: "normal", label: "Premium" },
+      { id: "DECIDE->B", source: "DECIDE", target: "B", kind: "normal", label: "Fallback" },
+      { id: "DECIDE->C", source: "DECIDE", target: "C", kind: "normal", label: "Fallback" },
+      { id: "DECIDE->D", source: "DECIDE", target: "D", kind: "normal" },
+    ],
+  };
+  assert.deepEqual(buildOutline(model), [
+    { depth: 0, text: "Trigger: Start" },
+    { depth: 0, text: "1. Decide — Decision: 1 outcome + default" },
+    { depth: 1, text: 'If Premium (Status EqualTo "Gold" and Tier NotEqualTo "Basic"):' },
+    { depth: 2, text: "2. A — Screen: 0 components" },
+    { depth: 1, text: "Otherwise (Fallback):" },
+    { depth: 2, text: "3. B — Screen: 0 components" },
+    { depth: 1, text: "If Fallback:" },
+    { depth: 2, text: "4. C — Screen: 0 components" },
+    { depth: 1, text: "If outcome:" },
+    { depth: 2, text: "5. D — Screen: 0 components" },
+  ]);
+});
+
+test("loop and wait branches render collection, after-last and otherwise headings", () => {
+  const loopModel: GraphModel = {
+    flowName: "Loop Branches",
+    label: "Loop Branches",
+    nodes: [
+      { id: "START", label: "Start", type: "start", properties: {} },
+      { id: "LOOP", label: "Loop", type: "loop", properties: { collectionReference: "Accounts" } },
+      { id: "BARE", label: "Bare loop", type: "loop", properties: {} },
+      { id: "A", label: "A", type: "screen", properties: {} },
+      { id: "B", label: "B", type: "screen", properties: {} },
+      { id: "C", label: "C", type: "screen", properties: {} },
+    ],
+    edges: [
+      { id: "START->LOOP", source: "START", target: "LOOP", kind: "normal" },
+      { id: "LOOP->A", source: "LOOP", target: "A", kind: "normal", label: "for each" },
+      { id: "LOOP->B", source: "LOOP", target: "B", kind: "normal", label: "after all" },
+      { id: "LOOP->BARE", source: "LOOP", target: "BARE", kind: "normal", label: "again" },
+      { id: "BARE->C", source: "BARE", target: "C", kind: "normal", label: "for each" },
+    ],
+  };
+  assert.deepEqual(buildOutline(loopModel), [
+    { depth: 0, text: "Trigger: Start" },
+    { depth: 0, text: "1. Loop — Loop: Each in {!Accounts}" },
+    { depth: 1, text: "For each item in Accounts:" },
+    { depth: 2, text: "2. A — Screen: 0 components" },
+    { depth: 1, text: "After last item:" },
+    { depth: 2, text: "3. B — Screen: 0 components" },
+    { depth: 1, text: "again:" },
+    { depth: 2, text: "4. Bare loop — Loop" },
+    { depth: 3, text: "For each item:" },
+    { depth: 4, text: "5. C — Screen: 0 components" },
+  ]);
+
+  const waitModel: GraphModel = {
+    flowName: "Wait Branches",
+    label: "Wait Branches",
+    nodes: [
+      { id: "START", label: "Start", type: "start", properties: {} },
+      { id: "WAIT", label: "Wait", type: "wait", properties: {} },
+      { id: "A", label: "A", type: "screen", properties: {} },
+      { id: "B", label: "B", type: "screen", properties: {} },
+    ],
+    edges: [
+      { id: "START->WAIT", source: "START", target: "WAIT", kind: "normal" },
+      { id: "WAIT->A", source: "WAIT", target: "A", kind: "normal", label: "Approved" },
+      { id: "WAIT->B", source: "WAIT", target: "B", kind: "normal" },
+    ],
+  };
+  assert.deepEqual(buildOutline(waitModel), [
+    { depth: 0, text: "Trigger: Start" },
+    { depth: 0, text: "1. Wait — Wait: 0 events" },
+    { depth: 1, text: "Otherwise (Approved):" },
+    { depth: 2, text: "2. A — Screen: 0 components" },
+    { depth: 1, text: "Otherwise:" },
+    { depth: 2, text: "3. B — Screen: 0 components" },
+  ]);
+});
+
+test("unlabelled branches use immediate and next path headings only when multiple routes exist", () => {
+  const multipleStartPaths: GraphModel = {
+    flowName: "Multiple Start Paths",
+    label: "Multiple Start Paths",
+    nodes: [
+      { id: "START", label: "Start", type: "start", properties: {} },
+      { id: "A", label: "A", type: "screen", properties: {} },
+      { id: "B", label: "B", type: "screen", properties: {} },
+    ],
+    edges: [
+      { id: "START->A", source: "START", target: "A", kind: "normal" },
+      { id: "START->B", source: "START", target: "B", kind: "normal" },
+    ],
+  };
+  assert.deepEqual(buildOutline(multipleStartPaths), [
+    { depth: 0, text: "Trigger: Start" },
+    { depth: 0, text: "Immediate path:" },
+    { depth: 1, text: "1. A — Screen: 0 components" },
+    { depth: 0, text: "Immediate path:" },
+    { depth: 1, text: "2. B — Screen: 0 components" },
+  ]);
+
+  const screenModel: GraphModel = {
+    flowName: "Screen Paths",
+    label: "Screen Paths",
+    nodes: [
+      { id: "START", label: "Start", type: "start", properties: {} },
+      { id: "SCREEN", label: "Screen", type: "screen", properties: {} },
+      { id: "A", label: "A", type: "screen", properties: {} },
+      { id: "B", label: "B", type: "screen", properties: {} },
+      { id: "C", label: "C", type: "screen", properties: {} },
+      { id: "D", label: "D", type: "screen", properties: {} },
+    ],
+    edges: [
+      { id: "START->SCREEN", source: "START", target: "SCREEN", kind: "normal" },
+      { id: "SCREEN->A", source: "SCREEN", target: "A", kind: "normal" },
+      { id: "SCREEN->B", source: "SCREEN", target: "B", kind: "normal" },
+      { id: "SCREEN->C", source: "SCREEN", target: "C", kind: "normal", label: "Named" },
+      { id: "A->D", source: "A", target: "D", kind: "normal" },
+    ],
+  };
+  assert.deepEqual(buildOutline(screenModel), [
+    { depth: 0, text: "Trigger: Start" },
+    { depth: 0, text: "1. Screen — Screen: 0 components" },
+    { depth: 1, text: "Next path:" },
+    { depth: 2, text: "2. A — Screen: 0 components" },
+    { depth: 2, text: "3. D — Screen: 0 components" },
+    { depth: 1, text: "Next path:" },
+    { depth: 2, text: "4. B — Screen: 0 components" },
+    { depth: 1, text: "Named:" },
+    { depth: 2, text: "5. C — Screen: 0 components" },
+  ]);
+});

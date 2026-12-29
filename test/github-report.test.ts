@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { upsertComment as upsertShared } from "../src/ci/github-adapter.ts";
 import { artifactUrl, main, upsertComment } from "../src/ci/github-report.ts";
+import { buildComment } from "../src/ci/report-core.ts";
 import { main as flexiMain, upsertComment as upsertFlexiComment } from "../src/ci/flexipage-github-report.ts";
 
 test("artifactUrl builds the run-artifacts page URL", () => {
@@ -32,11 +34,14 @@ for (const [product, upsert] of [
         body: typeof init.body === "string" ? init.body : undefined,
       });
 
+      if (String(input).endsWith("/user")) {
+        return jsonResponse({ id: 42 });
+      }
       if (String(input).endsWith("page=1")) {
         return jsonResponse(Array.from({ length: 100 }, (_, id) => ({ id, body: "noise" })));
       }
       if (String(input).endsWith("page=2")) {
-        return jsonResponse([{ id: 7, body: `<!-- ${product}:report -->\nold` }]);
+        return jsonResponse([{ id: 7, body: `<!-- ${product}:report -->\nold`, user: { id: 42, type: "User" } }]);
       }
       return jsonResponse({ id: 7 });
     };
@@ -73,14 +78,18 @@ for (const [product, upsert] of [
           auth: "Bearer secret",
         },
         {
+          url: "https://api.github.com/user",
+          method: "GET",
+          auth: "Bearer secret",
+        },
+        {
           url: "https://api.github.com/repos/acme/flow-lens/issues/comments/7",
           method: "PATCH",
           auth: "Bearer secret",
         },
       ],
     );
-    assert.equal(JSON.parse(requests[2].body ?? "{}").body, "new body");
-    assert.ok(!requests.some((request) => request.url.endsWith("/user")));
+    assert.equal(JSON.parse(requests[3].body ?? "{}").body, "new body");
   });
 
   test(`${product} upsertComment POSTs a new sticky comment when none exists`, async () => {
@@ -115,6 +124,237 @@ for (const [product, upsert] of [
       { url: "https://api.github.com/repos/acme/flow-lens/issues/2/comments?per_page=100&page=1", method: "GET" },
       { url: "https://api.github.com/repos/acme/flow-lens/issues/2/comments", method: "POST" },
     ]);
+  });
+}
+
+const TOKEN_KINDS = [
+  { kind: "personal access token", userStatus: 200, owner: { id: 42, login: "octocat", type: "User" } },
+  {
+    kind: "Actions installation token",
+    userStatus: 403,
+    owner: { id: 41898282, login: "github-actions[bot]", type: "Bot" },
+  },
+] as const;
+
+const UPSERT_ENV = {
+  apiUrl: "https://api.github.com",
+  owner: "acme",
+  repo: "flow-lens",
+  prNumber: "2",
+  serverUrl: "https://github.com",
+  runId: "3",
+  token: "secret",
+};
+
+function commentApi(
+  comments: unknown[],
+  userStatus: number,
+  viewer: { status?: number; body: unknown } = { body: { data: { viewer: { login: "github-actions[bot]" } } } },
+) {
+  const viewerRequests: string[] = [];
+  const writes: Array<{ url: string; method: string }> = [];
+  const signals: Array<AbortSignal | null | undefined> = [];
+  const fetchImpl = async (input: string | URL, init: RequestInit = {}) => {
+    signals.push(init.signal);
+    if (String(input).endsWith("/graphql")) {
+      viewerRequests.push(String(input));
+      return jsonResponse(viewer.body, viewer.status);
+    }
+    if (init.method) {
+      writes.push({ url: String(input), method: init.method });
+      return jsonResponse({ id: 1 });
+    }
+    if (String(input).endsWith("/user")) {
+      return userStatus === 200
+        ? jsonResponse({ id: 42 })
+        : jsonResponse({ message: "Resource not accessible by integration" }, userStatus);
+    }
+    return jsonResponse(comments);
+  };
+  return { viewerRequests, writes, signals, fetchImpl: fetchImpl as typeof fetch };
+}
+
+for (const [product, upsert] of [
+  ["FlowDelta", upsertComment],
+  ["FlexiPageDelta", upsertFlexiComment],
+] as const) {
+  const marker = `<!-- ${product}:report -->`;
+  const quoted = { id: 5, body: `> ${marker}\nLooks wrong to me`, user: { id: 99, type: "User" } };
+  const env = { ...UPSERT_ENV, marker };
+
+  for (const { kind, userStatus, owner } of TOKEN_KINDS) {
+    const own = { id: 7, body: `${marker}\nold`, user: owner };
+
+    test(`${product} leaves a human comment quoting the marker alone (${kind})`, async () => {
+      const api = commentApi([quoted, own], userStatus);
+      await upsert(env, "new body", api.fetchImpl);
+      assert.deepEqual(api.writes, [
+        { url: "https://api.github.com/repos/acme/flow-lens/issues/comments/7", method: "PATCH" },
+      ]);
+    });
+
+    test(`${product} posts its own comment when only a human comment has the marker (${kind})`, async () => {
+      const api = commentApi([quoted], userStatus);
+      await upsert(env, "new body", api.fetchImpl);
+      assert.deepEqual(api.writes, [
+        { url: "https://api.github.com/repos/acme/flow-lens/issues/2/comments", method: "POST" },
+      ]);
+    });
+
+    test(`${product} leaves its author's earlier quote-reply alone (${kind})`, async () => {
+      const reply = { id: 6, body: `> ${marker}\n> old\n\nLooks wrong to me`, user: owner };
+      const api = commentApi([reply, own], userStatus);
+      await upsert(env, "new body", api.fetchImpl);
+      assert.deepEqual(api.writes, [
+        { url: "https://api.github.com/repos/acme/flow-lens/issues/comments/7", method: "PATCH" },
+      ]);
+    });
+  }
+
+  const foreignBot = { id: 4, body: `${marker}\nother`, user: { id: 77, login: "other-app[bot]", type: "Bot" } };
+  const actionsBot = { id: 7, body: `${marker}\r\nold`, user: TOKEN_KINDS[1].owner };
+
+  test(`${product} skips a foreign bot's marked comment under an installation token`, async () => {
+    const api = commentApi([foreignBot, actionsBot], 403);
+    await upsert(env, "new body", api.fetchImpl);
+    assert.deepEqual(api.writes, [
+      { url: "https://api.github.com/repos/acme/flow-lens/issues/comments/7", method: "PATCH" },
+    ]);
+  });
+
+  test(`${product} posts its own comment when only a foreign bot has the marker`, async () => {
+    const api = commentApi([foreignBot], 403);
+    await upsert(env, "new body", api.fetchImpl);
+    assert.deepEqual(api.writes, [
+      { url: "https://api.github.com/repos/acme/flow-lens/issues/2/comments", method: "POST" },
+    ]);
+  });
+
+  test(`${product} updates the configured installation bot's comment`, async () => {
+    const api = commentApi([actionsBot, foreignBot], 403);
+    await upsert({ ...env, botLogin: "other-app[bot]" }, "new body", api.fetchImpl);
+    assert.deepEqual(api.writes, [
+      { url: "https://api.github.com/repos/acme/flow-lens/issues/comments/4", method: "PATCH" },
+    ]);
+    assert.deepEqual(api.viewerRequests, []);
+  });
+
+  test(`${product} leaves the Actions bot's comment alone under another app's token`, async () => {
+    const api = commentApi([actionsBot], 403, { body: { data: { viewer: { login: "other-app[bot]" } } } });
+    await upsert(env, "new body", api.fetchImpl);
+    assert.deepEqual(api.writes, [
+      { url: "https://api.github.com/repos/acme/flow-lens/issues/2/comments", method: "POST" },
+    ]);
+  });
+
+  for (const [reason, viewer] of [
+    ["GraphQL refuses the token", { status: 403, body: { message: "Resource not accessible by integration" } }],
+    ["GraphQL returns no viewer", { body: { errors: [{ message: "Resource not accessible by integration" }] } }],
+  ] as const) {
+    test(`${product} updates nothing when the token owner is unknown: ${reason}`, async () => {
+      const api = commentApi([actionsBot], 403, viewer);
+      await upsertShared(env, "new body", api.fetchImpl, true);
+      assert.deepEqual(api.writes, []);
+      await upsert(env, "new body", api.fetchImpl);
+      assert.deepEqual(api.writes, [
+        { url: "https://api.github.com/repos/acme/flow-lens/issues/2/comments", method: "POST" },
+      ]);
+    });
+  }
+
+  test(`${product} fails without writing when the token login lookup errors`, async () => {
+    const api = commentApi([actionsBot], 403, { status: 500, body: {} });
+    await assert.rejects(() => upsert(env, "new body", api.fetchImpl), /resolve token login failed: 500/);
+    assert.deepEqual(api.writes, []);
+  });
+
+  for (const [reason, viewer] of [
+    [
+      "a rate limit answered with HTTP 200",
+      { body: { errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded for installation ID 1." }] } },
+    ],
+    [
+      "a rate limit answered with HTTP 403",
+      { status: 403, body: { message: "You have exceeded a secondary rate limit. Please wait a few minutes." } },
+    ],
+    ["a reply with neither a login nor an error", { body: { data: { viewer: null } } }],
+  ] as const) {
+    test(`${product} fails without writing on ${reason}`, async () => {
+      for (const updateOnly of [false, true]) {
+        const api = commentApi([actionsBot], 403, viewer);
+        await assert.rejects(
+          () => upsertShared(env, "new body", api.fetchImpl, updateOnly),
+          /resolve token login failed: (200|403) /,
+        );
+        assert.deepEqual(api.writes, []);
+      }
+    });
+  }
+
+  for (const [apiUrl, graphqlUrl] of [
+    ["https://api.github.com", "https://api.github.com/graphql"],
+    ["https://github.example.com/api/v3/", "https://github.example.com/api/graphql"],
+  ] as const) {
+    test(`${product} asks ${graphqlUrl} who an installation token is`, async () => {
+      const api = commentApi([actionsBot], 403);
+      await upsert({ ...env, apiUrl }, "new body", api.fetchImpl);
+      assert.deepEqual(api.viewerRequests, [graphqlUrl]);
+    });
+  }
+
+  for (const [shape, custom] of [
+    ["trailing whitespace", `${marker}  `],
+    ["a trailing newline", `${marker}\n`],
+    ["several lines", `${marker}\n<!-- job: preview -->`],
+  ] as const) {
+    for (const eol of ["\n", "\r\n"]) {
+      test(`${product} reuses its comment for a marker with ${shape} (${JSON.stringify(eol)} body)`, async () => {
+        const body = buildComment([], { marker: custom }).replaceAll("\n", eol);
+        const api = commentApi([{ id: 7, body, user: TOKEN_KINDS[0].owner }], 200);
+        await upsert({ ...env, marker: custom }, "new body", api.fetchImpl);
+        assert.deepEqual(api.writes, [
+          { url: "https://api.github.com/repos/acme/flow-lens/issues/comments/7", method: "PATCH" },
+        ]);
+      });
+    }
+  }
+
+  test(`${product} requires a line break after the marker`, async () => {
+    const api = commentApi([{ id: 7, body: `${marker} see below`, user: TOKEN_KINDS[0].owner }], 200);
+    await upsert(env, "new body", api.fetchImpl);
+    assert.deepEqual(api.writes, [
+      { url: "https://api.github.com/repos/acme/flow-lens/issues/2/comments", method: "POST" },
+    ]);
+  });
+
+  test(`${product} fails without writing when the token user lookup errors`, async () => {
+    const api = commentApi([{ id: 7, body: marker }], 500);
+    await assert.rejects(() => upsert(env, "new body", api.fetchImpl), /resolve token user failed: 500/);
+    assert.deepEqual(api.writes, []);
+  });
+
+  test(`${product} bounds every GitHub comment request with a 30 second timeout`, async (t) => {
+    const timeout = t.mock.method(AbortSignal, "timeout");
+    const api = commentApi([{ id: 7, body: marker, user: { id: 42, type: "User" } }], 200);
+    await upsert(env, "new body", api.fetchImpl);
+    assert.equal(api.signals.length, 3);
+    assert.ok(api.signals.every((signal) => signal instanceof AbortSignal));
+    assert.deepEqual(
+      timeout.mock.calls.map((call) => call.arguments[0]),
+      [30_000, 30_000, 30_000],
+    );
+  });
+
+  test(`${product} bounds the installation token login lookup with the same timeout`, async (t) => {
+    const timeout = t.mock.method(AbortSignal, "timeout");
+    const api = commentApi([actionsBot], 403);
+    await upsert(env, "new body", api.fetchImpl);
+    assert.equal(api.signals.length, 4);
+    assert.ok(api.signals.every((signal) => signal instanceof AbortSignal));
+    assert.deepEqual(
+      timeout.mock.calls.map((call) => call.arguments[0]),
+      [30_000, 30_000, 30_000, 30_000],
+    );
   });
 }
 
@@ -287,7 +527,8 @@ for (const [product, run] of [
         async (input, init) => {
           requests.push({ method: init?.method ?? "GET", url: String(input), body: init?.body as string });
           if (init?.method) return jsonResponse({ id: 7 });
-          return jsonResponse(existing ? [{ id: 7, body: `<!-- ${product}:report -->` }] : []);
+          if (String(input).endsWith("/user")) return jsonResponse({ id: 42 });
+          return jsonResponse(existing ? [{ id: 7, body: `<!-- ${product}:report -->`, user: { id: 42 } }] : []);
         },
         () =>
           run([
@@ -307,15 +548,31 @@ for (const [product, run] of [
       );
       assert.deepEqual(
         requests.map(({ method }) => method),
-        existing ? ["GET", "PATCH"] : ["GET"],
+        existing ? ["GET", "GET", "PATCH"] : ["GET"],
       );
       if (existing) {
-        assert.match(requests[1].url, /issues\/comments\/7$/);
-        const { body } = JSON.parse(requests[1].body!);
+        assert.match(requests[2].url, /issues\/comments\/7$/);
+        const { body } = JSON.parse(requests[2].body!);
         assert.match(body, /_No (Flow|FlexiPage) changes/);
         assert.match(body, /1234567/);
       }
     }
+  });
+}
+
+for (const { kind, userStatus } of TOKEN_KINDS) {
+  test(`main() leaves a quoted report alone when an empty report has nothing of its own (${kind})`, async () => {
+    const inputDir = writeFixtureDir({ "flow.diff.json": diffFixture({}) });
+    const api = commentApi(
+      [{ id: 5, body: "> <!-- FlowDelta:report -->", user: { id: 99, type: "User" } }],
+      userStatus,
+    );
+
+    await withFetch(api.fetchImpl, () =>
+      runMain(["--in", inputDir, "--pr", "42", "--repo", "acme/flow-lens", "--run-id", "9", "--token", "secret"]),
+    );
+
+    assert.deepEqual(api.writes, []);
   });
 }
 
@@ -377,20 +634,57 @@ test("main() posts and preserves a GitHub comment for a resource-only diff", asy
               method: init.method ?? "GET",
               body: typeof init.body === "string" ? init.body : undefined,
             });
+            if (String(input).endsWith("/user")) {
+              return jsonResponse({ message: "Resource not accessible by integration" }, 403);
+            }
+            if (String(input).endsWith("/graphql")) {
+              return jsonResponse({ data: { viewer: { login: TOKEN_KINDS[1].owner.login } } });
+            }
             if (String(input).includes("/comments?")) {
-              return jsonResponse(existing ? [{ id: 7, body: "<!-- FlowDelta:report -->\nold" }] : []);
+              const own = { id: 7, body: "<!-- FlowDelta:report -->\nold", user: TOKEN_KINDS[1].owner };
+              return jsonResponse(existing ? [own] : []);
             }
             return jsonResponse({ id: 7 });
           },
           () => runMain(["--in", inputDir]),
         ),
     );
-    const write = requests.find((request) => request.method === (existing ? "PATCH" : "POST"));
+    // The GraphQL identity query is also a POST, so it is not the write under test.
+    const write = requests.find(
+      (request) => request.method === (existing ? "PATCH" : "POST") && !request.url.endsWith("/graphql"),
+    );
     assert.ok(write);
     const body = JSON.parse(write.body ?? "{}").body as string;
     assert.doesNotMatch(body, /No Flow changes/);
     assert.match(body, /\+0 \/ −0 \/ ~0 \| \+0 \/ −0 \| \+0 \/ −0 \/ ~0 \| \+1 \/ −2 \/ ~3 \| \[View\]/);
   }
+});
+
+test("main() matches the comment of the bot named by --bot-login", async () => {
+  const inputDir = writeFixtureDir({ "flow.diff.json": diffFixture({ addedNodes: 1 }) });
+  const writes: string[] = [];
+  await withEnv(
+    {
+      GITHUB_EVENT_PATH: writeEventFile({ pull_request: { number: 42 } }),
+      GITHUB_REPOSITORY: "acme/flow-lens",
+      GITHUB_RUN_ID: "9",
+      GITHUB_TOKEN: "secret",
+    },
+    () =>
+      withFetch(
+        async (input, init = {}) => {
+          if (init.method) writes.push(`${init.method} ${String(input)}`);
+          if (String(input).endsWith("/user")) return jsonResponse({}, 403);
+          if (String(input).includes("/comments?")) {
+            const own = { id: 7, body: "<!-- FlowDelta:report -->\nold", user: { login: "my-app[bot]" } };
+            return jsonResponse([own]);
+          }
+          return jsonResponse({ id: 7 });
+        },
+        () => runMain(["--in", inputDir, "--bot-login", "my-app[bot]"]),
+      ),
+  );
+  assert.deepEqual(writes, ["PATCH https://api.github.com/repos/acme/flow-lens/issues/comments/7"]);
 });
 
 for (const [product, run] of [
@@ -525,7 +819,8 @@ test("a rejected Flow artifact leaves the other links and the sticky comment int
           comment = JSON.parse(String(init.body)).body;
           return jsonResponse({ id: 1 });
         }
-        return jsonResponse([{ id: 1, body: "<!-- FlowDelta:report -->" }]);
+        if (String(url).endsWith("/user")) return jsonResponse({ id: 42 });
+        return jsonResponse([{ id: 1, body: "<!-- FlowDelta:report -->", user: { id: 42 } }]);
       },
       () =>
         runMain([

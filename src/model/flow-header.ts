@@ -1,4 +1,4 @@
-import { Parser } from "xml2js";
+import { parseFlowXml, type FlowXmlRoot } from "./flow-xml.ts";
 
 export interface FlowHeader {
   status?: string;
@@ -26,23 +26,22 @@ type FlowHeaderKey = (typeof FLOW_HEADER_KEYS)[number];
 
 export async function extractFlowHeader(xml: string): Promise<FlowHeader> {
   try {
-    const parsed = (await new Parser({ explicitArray: false }).parseStringPromise(xml)) as {
-      Flow?: Record<string, unknown>;
-    };
-    const flow = parsed.Flow;
-    if (!flow) {
-      return {};
-    }
-
-    const header: FlowHeader = {};
-    for (const key of FLOW_HEADER_KEYS) {
-      const value = flow[key];
-      if (value !== undefined && (value === null || typeof value !== "object")) {
-        header[key as FlowHeaderKey] = String(value);
-      }
-    }
-    return header;
+    return flowHeaderFrom(await parseFlowXml(xml));
   } catch {
     return {};
   }
+}
+
+export function flowHeaderFrom(flow: FlowXmlRoot): FlowHeader {
+  const header: FlowHeader = {};
+  if (!flow) {
+    return header;
+  }
+  for (const key of FLOW_HEADER_KEYS) {
+    const value = flow[key];
+    if (value !== undefined && (value === null || typeof value !== "object")) {
+      header[key as FlowHeaderKey] = String(value);
+    }
+  }
+  return header;
 }

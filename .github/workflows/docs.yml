@@ -9,7 +9,7 @@ on:
 jobs:
   docs:
     if: github.repository == 'Syntax-Syllogism/flow-delta' && github.ref == 'refs/heads/release'
-    uses: Syntax-Syllogism/workflows/.github/workflows/docs-publish.yml@4f6fb90bbccb155e5e881187af7b79caa2ef3256 # workflows/v3
+    uses: Syntax-Syllogism/workflows/.github/workflows/docs-publish.yml@382d2a8c2e012e3e52984b6469d4393a503aa8a6 # replace docs subtree
     with:
       tool_slug: "flow-delta"
       public_repo: "Syntax-Syllogism/flow-delta"

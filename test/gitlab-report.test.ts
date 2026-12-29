@@ -22,6 +22,43 @@ test("artifactUrl builds the GitLab artifact browse URL", () => {
   );
 });
 
+for (const [product, upsert] of [
+  ["FlowDelta", upsertComment],
+  ["FlexiPageDelta", upsertFlexiComment],
+] as const) {
+  test(`${product} bounds every GitLab note request with a 30 second timeout`, async (t) => {
+    const timeout = t.mock.method(AbortSignal, "timeout");
+    const signals: Array<AbortSignal | null | undefined> = [];
+    const fetchImpl = async (input: string | URL, init: RequestInit = {}) => {
+      signals.push(init.signal);
+      const body = String(input).includes("/notes?") ? [] : { id: 42 };
+      return new Response(JSON.stringify(body));
+    };
+
+    await upsert(
+      {
+        apiUrl: "https://gitlab.example.com/api/v4",
+        projectId: "1",
+        mergeRequestIid: "2",
+        projectUrl: "https://gitlab.example.com/group/project",
+        jobId: "3",
+        token: "secret",
+        marker: `<!-- ${product}:report -->`,
+      },
+      "new body",
+      fetchImpl as typeof fetch,
+    );
+
+    // The /user lookup, the note listing, and the write.
+    assert.equal(signals.length, 3);
+    assert.ok(signals.every((signal) => signal instanceof AbortSignal));
+    assert.deepEqual(
+      timeout.mock.calls.map((call) => call.arguments[0]),
+      [30_000, 30_000, 30_000],
+    );
+  });
+}
+
 for (const [product, upsert, run] of [
   ["FlowDelta", upsertComment, main],
   ["FlexiPageDelta", upsertFlexiComment, flexiMain],

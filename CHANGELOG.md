@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-29
+
+### Fixed
+
+- Retry throttled GitHub PR artifact uploads (`429` and `403` secondary rate limits) with up to 2 minutes of waiting per reporter, so large pull requests keep their artifact links
+- Reject conflicting mode flags on the FlexiPage CLI instead of silently choosing one
+- Resolve seven outstanding tech-debt findings
+
 ## [0.14.1] - 2026-12-24
 
 ### Changed

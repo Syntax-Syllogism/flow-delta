@@ -3,14 +3,16 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { versionLine } from "../util/version.ts";
 import { githubHeaders, publishPrArtifacts } from "./github-pr-artifacts.ts";
-import { findStickyNote, type ReporterProduct, resolveInputDir, loadArtifactUrls } from "./report-core.ts";
+import { fetchWithTimeout, type ReporterProduct, resolveInputDir, loadArtifactUrls } from "./report-core.ts";
 
 export interface GitHubComment {
   id: number;
   body: string;
   user?: {
+    id?: number;
     login?: string;
-  };
+    type?: string;
+  } | null;
 }
 
 export interface GitHubReporterEnv {
@@ -23,6 +25,8 @@ export interface GitHubReporterEnv {
   token: string;
   commitSha?: string;
   marker?: string;
+  /** Comment author for an installation token; replaces the GraphQL `viewer` lookup. */
+  botLogin?: string;
 }
 
 export function artifactUrl(env: Pick<GitHubReporterEnv, "serverUrl" | "owner" | "repo" | "runId">): string {
@@ -39,10 +43,7 @@ export async function upsertComment(
   const headers = githubHeaders(env.token);
   const marker = env.marker;
   const comments = await listComments(fetchImpl, env, headers);
-  const sticky = findStickyNote(
-    comments.map((comment) => ({ id: comment.id, body: comment.body })),
-    marker,
-  );
+  const sticky = await findOwnStickyComment(fetchImpl, env, headers, comments, marker);
 
   if (sticky) {
     await requestJson(fetchImpl, `${env.apiUrl}/repos/${env.owner}/${env.repo}/issues/comments/${sticky.id}`, {
@@ -57,6 +58,86 @@ export async function upsertComment(
       body: JSON.stringify({ body }),
     });
   }
+}
+
+/**
+ * Finds the sticky comment this token wrote. Other comments can contain the marker (a quote-reply does),
+ * so the body has to start with it and the author has to match. An unknown token owner matches nothing.
+ */
+async function findOwnStickyComment(
+  fetchImpl: typeof fetch,
+  env: GitHubReporterEnv,
+  headers: Record<string, string>,
+  comments: GitHubComment[],
+  marker: string,
+): Promise<GitHubComment | undefined> {
+  const marked = comments.filter((comment) => startsWithMarker(comment.body, marker));
+  if (marked.length === 0) return undefined;
+
+  const authorId = await resolveTokenUserId(fetchImpl, env, headers);
+  if (authorId !== undefined) return marked.find((comment) => comment.user?.id === authorId);
+
+  const login = env.botLogin ?? (await resolveViewerLogin(fetchImpl, env, headers));
+  return login === undefined ? undefined : marked.find((comment) => comment.user?.login === login);
+}
+
+/** The whole marker, which may span lines, followed by a line break or the end of the body. */
+function startsWithMarker(body: string, marker: string): boolean {
+  const lines = (text: string) => `${text.replaceAll("\r\n", "\n")}\n`;
+  return lines(body).startsWith(lines(marker));
+}
+
+/** Returns undefined for installation tokens such as the Actions `GITHUB_TOKEN`, which get 403 from `/user`. */
+async function resolveTokenUserId(
+  fetchImpl: typeof fetch,
+  env: GitHubReporterEnv,
+  headers: Record<string, string>,
+): Promise<number | undefined> {
+  const response = await fetchWithTimeout(fetchImpl, `${env.apiUrl}/user`, { headers });
+  if (response.status === 403) {
+    await response.body?.cancel();
+    return undefined;
+  }
+  const user = await parseResponse<{ id?: unknown }>(response, "resolve token user");
+  if (typeof user?.id !== "number") {
+    throw new Error("resolve token user failed: response has no user id");
+  }
+  return user.id;
+}
+
+/** GitHub's answer when an installation token may not ask. Rate limits and outages answer differently. */
+const REFUSED = "Resource not accessible by integration";
+
+/**
+ * Asks GraphQL who an installation token posts as; REST has no endpoint for that. Every installation token
+ * looks alike, so the answer is never assumed. Returns undefined only when GitHub refuses the question.
+ * Any other reply without a login throws, so that nothing is written on a lookup that could succeed later.
+ */
+async function resolveViewerLogin(
+  fetchImpl: typeof fetch,
+  env: GitHubReporterEnv,
+  headers: Record<string, string>,
+): Promise<string | undefined> {
+  // REST is at `/api/v3` on GitHub Enterprise Server, and GraphQL at `/api/graphql`.
+  const url = `${env.apiUrl.replace(/\/+$/, "").replace(/\/v3$/, "")}/graphql`;
+  const response = await fetchWithTimeout(fetchImpl, url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ query: "query { viewer { login } }" }),
+  });
+  if (response.status === 403) {
+    const body = await response.text();
+    if (body.includes(REFUSED)) return undefined;
+    throw new Error(`resolve token login failed: 403 ${body}`);
+  }
+  const result = await parseResponse<{
+    data?: { viewer?: { login?: unknown } | null } | null;
+    errors?: Array<{ message?: unknown }>;
+  }>(response, "resolve token login");
+  const login = result?.data?.viewer?.login;
+  if (typeof login === "string" && login.length > 0) return login;
+  if (result?.errors?.length && result.errors.every((error) => error.message === REFUSED)) return undefined;
+  throw new Error(`resolve token login failed: ${response.status} ${JSON.stringify(result)}`);
 }
 
 export async function runReporter<T extends { stem: string }>(
@@ -82,6 +163,7 @@ export async function runReporter<T extends { stem: string }>(
         "commit-sha": { type: "string" },
         "artifact-urls": { type: "string" },
         marker: { type: "string" },
+        "bot-login": { type: "string" },
         help: { type: "boolean", short: "h" },
         version: { type: "boolean" },
       },
@@ -92,7 +174,7 @@ export async function runReporter<T extends { stem: string }>(
       console.log(`Usage:
   ${bin} --in <${product.inputDir}> [--api-url <url>] [--repo <owner/repo>] [--pr <number>]
     [--server-url <url>] [--run-id <id>] [--token <token>] [--commit-sha <sha>]
-    [--artifact-urls <manifest.json>] [--marker <marker>]
+    [--artifact-urls <manifest.json>] [--marker <marker>] [--bot-login <login>]
   ${agentsUsage(bin)}
   ${bin} --version`);
       return;
@@ -183,7 +265,9 @@ function resolveEnv(
   const commitSha = stringValueOptional(values["commit-sha"] ?? process.env.GITHUB_SHA);
   const marker = stringValueOptional(values.marker) ?? defaultMarker;
 
-  return { apiUrl, owner, repo, prNumber, serverUrl, runId, token, commitSha, marker };
+  const botLogin = stringValueOptional(values["bot-login"]);
+
+  return { apiUrl, owner, repo, prNumber, serverUrl, runId, token, commitSha, marker, botLogin };
 }
 
 function stringValue(value: string | boolean | undefined, name: string): string {
@@ -206,7 +290,8 @@ async function listComments(
   let page = 1;
 
   while (true) {
-    const response = await fetchImpl(
+    const response = await fetchWithTimeout(
+      fetchImpl,
       `${env.apiUrl}/repos/${env.owner}/${env.repo}/issues/${env.prNumber}/comments?per_page=100&page=${page}`,
       { headers },
     );
@@ -220,7 +305,7 @@ async function listComments(
 }
 
 async function requestJson<T>(fetchImpl: typeof fetch, url: string, init: RequestInit, label = url): Promise<T> {
-  const response = await fetchImpl(url, init);
+  const response = await fetchWithTimeout(fetchImpl, url, init);
   return parseResponse<T>(response, label);
 }
 

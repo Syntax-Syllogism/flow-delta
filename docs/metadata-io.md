@@ -12,16 +12,16 @@ FlowDelta and FlexiPageDelta keep their own policies and pipelines, but they sha
 | Module                            | Responsibility                                                                                                                                           |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/io/read-metadata.ts`         | Reads an XML file synchronously, or a metadata path with `git show <ref>:<path>`.                                                                        |
-| `src/io/git.ts`                   | The default synchronous Git adapter, the injectable `GitRunner` port, and classification of "missing at ref" errors.                                     |
+| `src/io/git.ts`                   | The default synchronous Git adapter, the injectable `GitRunner` port, and the `LC_ALL=C` environment that keeps git's messages stable.                   |
 | `src/io/discover-git-metadata.ts` | Finds metadata paths from both refs or from the changed-path diff, normalizes pattern separators, applies the matcher, and returns sorted, unique paths. |
 
 ## Reading
 
 `readMetadataFromFile(path)` requires an `.xml` path. It reports a missing local file as an error and returns the contents as UTF-8 text.
 
-`readMetadataFromGit(repo, ref, filePath)` returns the XML from `git -C <repo> show <ref>:<filePath>`. If the path doesn't exist at that ref, it returns `null`. Any other Git failure is rethrown. Each product pipeline uses `null` to build its own empty model for added or deleted metadata.
+`readMetadataFromGit(repo, ref, filePath)` returns the XML from `git -C <repo> show <ref>:<filePath>`. It first asks `git ls-tree` whether the path exists at that ref, and returns `null` if it doesn't, without depending on the wording of Git's error messages. A bad ref or any other Git failure is rethrown. Each product pipeline uses `null` to build its own empty model for added or deleted metadata.
 
-Both Git-facing functions accept the small `GitRunner` port in tests. The default adapter calls `execFileSync("git", ...)` with a 64 MiB output limit and reports overflow explicitly.
+Both Git-facing functions accept the small `GitRunner` port in tests. The default adapter calls `execFileSync("git", ...)` with `LC_ALL=C` and a 64 MiB output limit, and reports overflow explicitly.
 
 ## Discovery
 
@@ -37,6 +37,6 @@ Each CLI keeps its own argument policy. Flow Git mode still requires `--path`. F
 
 ## Tests and limits
 
-`test/metadata-io.test.ts` is the shared contract suite. It covers matching, union and changed-only discovery, Unicode renames from a subdirectory, files larger than 1 MiB, and missing-versus-unrelated Git errors. Product-level Git tests stay in `test/semantic-diff.test.ts` and `test/flexipage-delta.test.ts`, including each CLI's path policy.
+`test/metadata-io.test.ts` is the shared contract suite. It covers matching, union and changed-only discovery, Unicode renames from a subdirectory, files larger than 1 MiB, and missing-versus-unrelated Git errors. Product-level Git tests are in `test/flow-git-mode.test.ts` and `test/flexipage-git-mode.test.ts`, including each CLI's path policy.
 
 When you change this boundary, keep the two product pipelines separate. Don't expand the glob syntax, change Salesforce org retrieval, or add a runtime dependency.

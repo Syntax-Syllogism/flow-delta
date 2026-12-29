@@ -3,8 +3,9 @@ import { join } from "node:path";
 import { FlowParser } from "../parser/flow_parser.ts";
 import { buildModel } from "../model/build-model.ts";
 import type { GraphModel } from "../model/graph-model.ts";
-import { extractFlowHeader } from "../model/flow-header.ts";
-import { extractFlowResources } from "../model/flow-resources.ts";
+import { flowHeaderFrom } from "../model/flow-header.ts";
+import { flowResourcesFrom } from "../model/flow-resources.ts";
+import { parseFlowXml } from "../model/flow-xml.ts";
 import type { FlowDiff } from "../diff/diff-model.ts";
 import type { CompactSource } from "../render/compact.ts";
 import { layoutDiff } from "../render/layout.ts";
@@ -28,10 +29,12 @@ async function parseXml(xml: string) {
   return parser.generateFlowDefinition();
 }
 
-export async function buildModelWithHeader(xml: string): Promise<GraphModel> {
+/** The graph model plus the header and resources that diff mode compares. */
+export async function buildFullModel(xml: string): Promise<GraphModel> {
   const model = buildModel(await parseXml(xml));
-  model.header = await extractFlowHeader(xml);
-  model.resources = await extractFlowResources(xml);
+  const flow = await parseFlowXml(xml);
+  model.header = flowHeaderFrom(flow);
+  model.resources = flowResourcesFrom(flow);
   return model;
 }
 

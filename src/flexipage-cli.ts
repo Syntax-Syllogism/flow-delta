@@ -27,6 +27,17 @@ export interface FlexiPageCliOptions {
 
 type ParsedOptions = FlexiPageCliOptions & { "changed-only"?: boolean };
 
+type RunMode =
+  | { kind: "file"; old: string; new: string }
+  | { kind: "git"; repo: string; from: string; to: string; path: string; changedOnly: boolean };
+
+interface RunContext {
+  outDir: string;
+  writeJson: boolean;
+}
+
+const DEFAULT_PATH = "force-app/**/*.flexipage-meta.xml";
+
 const CLI_USAGE = `Usage:
   flexipage-delta --old <old.flexipage-meta.xml> --new <new.flexipage-meta.xml> [--out dir] [--json]
   flexipage-delta --from <ref> --to <ref> --repo <path> [--path <glob>] [--changed-only] [--out dir] [--json]
@@ -73,65 +84,73 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     console.log(CLI_USAGE);
     return;
   }
-  const outDir = resolve(options.out ?? "./flexipage-delta-out");
-  mkdirSync(outDir, { recursive: true });
   try {
-    if (options.old || options.new) {
-      if (!options.old || !options.new) throw new Error("File mode requires both --old and --new");
-      await runFileMode(options.old, options.new, outDir, Boolean(options.json));
-      return;
-    }
-    if (options.from || options.to || options.repo || options.path) {
-      if (!options.from || !options.to || !options.repo) throw new Error("Git mode requires --from, --to, and --repo");
-      await runGitMode(
-        options.repo,
-        options.from,
-        options.to,
-        options.path ?? "force-app/**/*.flexipage-meta.xml",
-        outDir,
-        Boolean(options.json),
-        Boolean(options["changed-only"]),
-      );
-      return;
-    }
-    throw new Error("Specify either --old/--new or --from/--to/--repo");
+    const mode = parseMode(options);
+    const context: RunContext = {
+      outDir: resolve(options.out ?? "./flexipage-delta-out"),
+      writeJson: Boolean(options.json),
+    };
+    mkdirSync(context.outDir, { recursive: true });
+    await (mode.kind === "file" ? runFileMode(mode, context) : runGitMode(mode, context));
   } catch (error) {
     console.error((error as Error).message);
     process.exitCode = 1;
   }
 }
 
-async function runFileMode(oldPath: string, newPath: string, outDir: string, writeJson: boolean): Promise<void> {
+function parseMode(options: ParsedOptions): RunMode {
+  const flagGroups = [
+    ["old", "new"],
+    ["from", "to", "repo", "path", "changed-only"],
+  ] as const;
+  const active = flagGroups
+    .map((flags) => flags.filter((flag) => options[flag] !== undefined))
+    .filter((flags) => flags.length);
+  if (active.length > 1) {
+    throw new Error(
+      `Conflicting mode flags: ${active
+        .flat()
+        .map((flag) => `--${flag}`)
+        .join(", ")}.`,
+    );
+  }
+  const [flags] = active;
+  if (!flags) throw new Error("Specify either --old/--new or --from/--to/--repo");
+  if (flags.some((flag) => flag === "old" || flag === "new")) {
+    if (!options.old || !options.new) throw new Error("File mode requires both --old and --new");
+    return { kind: "file", old: options.old, new: options.new };
+  }
+  const { repo, from, to, path = DEFAULT_PATH } = options;
+  if (!repo || !from || !to) throw new Error("Git mode requires --from, --to, and --repo");
+  return { kind: "git", repo, from, to, path, changedOnly: Boolean(options["changed-only"]) };
+}
+
+async function runFileMode(mode: Extract<RunMode, { kind: "file" }>, context: RunContext): Promise<void> {
   await writeArtifacts(
-    await parseFlexiPage(readMetadataFromFile(oldPath)),
-    await parseFlexiPage(readMetadataFromFile(newPath)),
-    outDir,
-    writeJson,
-    artifactStem(newPath),
+    {
+      oldModel: await parseFlexiPage(readMetadataFromFile(mode.old)),
+      newModel: await parseFlexiPage(readMetadataFromFile(mode.new)),
+      stem: artifactStem(mode.new),
+    },
+    context,
   );
 }
 
-async function runGitMode(
-  repo: string,
-  from: string,
-  to: string,
-  pattern: string,
-  outDir: string,
-  writeJson: boolean,
-  changedOnly: boolean,
-): Promise<void> {
+async function runGitMode(mode: Extract<RunMode, { kind: "git" }>, context: RunContext): Promise<void> {
+  const { repo, from, to, path, changedOnly } = mode;
   let failed = false;
-  const files = discoverGitMetadataFiles({ repo, fromRef: from, toRef: to, pattern, changedOnly });
+  const files = discoverGitMetadataFiles({ repo, fromRef: from, toRef: to, pattern: path, changedOnly });
   for (const { file: filePath, stem } of gitArtifactEntries(files)) {
     try {
       const oldXml = readMetadataFromGit(repo, from, filePath);
       const newXml = readMetadataFromGit(repo, to, filePath);
       await writeArtifacts(
-        oldXml === null ? emptyPage() : await parseFlexiPage(oldXml),
-        newXml === null ? emptyPage() : await parseFlexiPage(newXml),
-        outDir,
-        writeJson,
-        stem,
+        {
+          oldModel: oldXml === null ? emptyPage() : await parseFlexiPage(oldXml),
+          newModel: newXml === null ? emptyPage() : await parseFlexiPage(newXml),
+          stem,
+        },
+        context,
       );
     } catch (error) {
       failed = true;
@@ -146,11 +165,8 @@ function emptyPage(): PageModel {
 }
 
 async function writeArtifacts(
-  oldModel: PageModel,
-  newModel: PageModel,
-  outDir: string,
-  writeJson: boolean,
-  stem: string,
+  { oldModel, newModel, stem }: { oldModel: PageModel; newModel: PageModel; stem: string },
+  { outDir, writeJson }: RunContext,
 ): Promise<void> {
   const diff = diffPage(oldModel, newModel);
   writeFileSync(join(outDir, `${stem}.html`), renderOutline(diff, { template: newModel.header.template }), "utf8");

@@ -96,9 +96,12 @@ for (const status of [409, 413, 422]) {
   });
 }
 
+const permissionError = () => Response.json({ message: "Resource not accessible by integration" }, { status: 403 });
+
 for (const [label, failure, keepFirst] of [
-  ["HTTP 403 on the first write", () => new Response("No access", { status: 403 }), false],
-  ["HTTP 403 on the second write", () => new Response("No access", { status: 403 }), true],
+  ["HTTP 403 on the first write", permissionError, false],
+  ["HTTP 403 on the second write", permissionError, true],
+  ["HTTP 500", () => new Response("Server error", { status: 500 }), false],
   [
     "a network error",
     () => {
@@ -111,42 +114,184 @@ for (const [label, failure, keepFirst] of [
   test(`stops publishing after ${label}`, async (t) => {
     const warn = t.mock.method(console, "error", () => {});
     let calls = 0;
-    const result = await publishPrArtifacts(fixture(t), async () => {
-      calls += 1;
-      return keepFirst && calls === 1 ? Response.json({ number: 1 }) : failure();
-    });
+    const { delays, sleep } = fakeSleep();
+    const result = await publishPrArtifacts(
+      fixture(t),
+      async () => {
+        calls += 1;
+        return keepFirst && calls === 1 ? Response.json({ number: 1 }) : failure();
+      },
+      sleep,
+    );
     assert.equal(calls, keepFirst ? 2 : 1);
+    assert.deepEqual(delays, []);
     assert.deepEqual(result, keepFirst ? { "first.html": `${artifactPage}/1` } : {});
     assert.equal(warn.mock.callCount(), 1);
+    assert.match(
+      String(warn.mock.calls[0].arguments[0]),
+      new RegExp(`; stopped publishing, ${keepFirst ? 1 : 2} more not attempted$`),
+    );
   });
 }
 
-for (const retrySucceeds of [true, false]) {
-  test(`waits for Retry-After and retries one write (retry succeeds: ${retrySucceeds})`, async (t) => {
+function fakeSleep() {
+  const delays: number[] = [];
+  return { delays, sleep: async (ms: number) => void delays.push(ms) };
+}
+
+function throttled(retryAfter?: string, status = 429, body = "Artifact writes are temporarily throttled.") {
+  return new Response(body, { status, headers: retryAfter === undefined ? {} : { "Retry-After": retryAfter } });
+}
+
+const messages = (warn: { mock: { calls: { arguments: unknown[] }[] } }) =>
+  warn.mock.calls.map((call) => String(call.arguments[0]));
+
+test("retries a throttled write more than once and links every artifact", async (t) => {
+  const warn = t.mock.method(console, "error", () => {});
+  const { delays, sleep } = fakeSleep();
+  const urls: string[] = [];
+  const result = await publishPrArtifacts(
+    fixture(t, ["first", "second"]),
+    async (url) => {
+      urls.push(String(url));
+      return urls.length < 3 ? throttled("17") : Response.json({ number: urls.length }, { status: 201 });
+    },
+    sleep,
+  );
+  assert.deepEqual(delays, [17_000, 17_000]);
+  assert.deepEqual(urls, [
+    ...Array(3).fill(`${prApi}/artifacts/FlowDelta%20first.html`),
+    `${prApi}/artifacts/FlowDelta%20second.html`,
+  ]);
+  assert.deepEqual(result, { "first.html": `${artifactPage}/3`, "second.html": `${artifactPage}/4` });
+  assert.deepEqual(messages(warn), Array(2).fill("GitHub throttled PR artifact writes; retrying first.html in 17s"));
+});
+
+for (const stems of [["first", "second", "third"], ["only"]]) {
+  test(`gives up after 3 retries of one artifact (${stems.length} stems)`, async (t) => {
     const warn = t.mock.method(console, "error", () => {});
-    const input = fixture(t, ["first", "second"]);
-    const requests: string[] = [];
-    let throttledAt = 0;
-    const result = await publishPrArtifacts(input, async (url) => {
-      requests.push(String(url));
-      if (requests.length === 1) {
-        throttledAt = performance.now();
-        return new Response(null, { status: 429, headers: { "Retry-After": retrySucceeds ? "1" : "0" } });
-      }
-      if (!retrySucceeds) return new Response(null, { status: 429 });
-      if (requests.length === 2) assert.ok(performance.now() - throttledAt >= 900);
-      return Response.json({ number: requests.length }, { status: 201 });
-    });
-    assert.deepEqual(requests, [
-      `${prApi}/artifacts/FlowDelta%20first.html`,
-      `${prApi}/artifacts/FlowDelta%20first.html`,
-      ...(retrySucceeds ? [`${prApi}/artifacts/FlowDelta%20second.html`] : []),
-    ]);
-    assert.deepEqual(
-      result,
-      retrySucceeds ? { "first.html": `${artifactPage}/2`, "second.html": `${artifactPage}/3` } : {},
+    const { delays, sleep } = fakeSleep();
+    const exitCode = process.exitCode;
+    let calls = 0;
+    const result = await publishPrArtifacts(
+      fixture(t, stems),
+      async () => {
+        calls += 1;
+        return throttled("1", 429, "slow down");
+      },
+      sleep,
     );
-    assert.equal(warn.mock.callCount(), retrySucceeds ? 0 : 1);
+    assert.equal(calls, 4);
+    assert.deepEqual(delays, [1_000, 1_000, 1_000]);
+    assert.deepEqual(result, {});
+    assert.equal(process.exitCode, exitCode);
+    assert.equal(warn.mock.callCount(), 4);
+    const note = stems.length > 1 ? "; stopped publishing, 2 more not attempted" : "";
+    assert.equal(messages(warn)[3], `Could not publish GitHub PR artifact ${stems[0]}.html: HTTP 429 slow down${note}`);
+  });
+}
+
+test("shares the wait budget across artifacts and keeps earlier links", async (t) => {
+  const warn = t.mock.method(console, "error", () => {});
+  const { delays, sleep } = fakeSleep();
+  let calls = 0;
+  const result = await publishPrArtifacts(
+    fixture(t, ["first", "second", "third", "fourth"]),
+    async () => {
+      calls += 1;
+      return calls % 2 === 1 ? throttled("60") : Response.json({ number: calls });
+    },
+    sleep,
+  );
+  assert.equal(calls, 5);
+  assert.deepEqual(delays, [60_000, 60_000]);
+  assert.deepEqual(result, { "first.html": `${artifactPage}/2`, "second.html": `${artifactPage}/4` });
+  assert.match(messages(warn)[2], /third\.html: HTTP 429 .*; stopped publishing, 1 more not attempted$/);
+});
+
+for (const [label, response, expected] of [
+  ["no Retry-After", () => throttled(), 60_000],
+  ["an unparseable Retry-After", () => throttled("soon"), 60_000],
+  ["a fractional Retry-After", () => throttled("1.5"), 60_000],
+  ["a negative Retry-After", () => throttled("-1"), 60_000],
+  [
+    "the impossible Retry-After date Mon, 30 Feb 2026 12:00:00 GMT",
+    () => throttled("Mon, 30 Feb 2026 12:00:00 GMT"),
+    60_000,
+  ],
+  [
+    "the impossible Retry-After date Monday, 30-Feb-26 12:00:00 GMT",
+    () => throttled("Monday, 30-Feb-26 12:00:00 GMT"),
+    60_000,
+  ],
+  ["the impossible Retry-After date Mon Feb 30 12:00:00 2026", () => throttled("Mon Feb 30 12:00:00 2026"), 60_000],
+  [
+    "the impossible Retry-After date Thu, 24 Dec 2026 24:00:00 GMT",
+    () => throttled("Thu, 24 Dec 2026 24:00:00 GMT"),
+    60_000,
+  ],
+  ["a Retry-After over the cap", () => throttled("600"), 60_000],
+  ["a far future Retry-After date", () => throttled(new Date(Date.now() + 600_000).toUTCString()), 60_000],
+  ["Retry-After: 0", () => throttled("0"), 1_000],
+  ["a past Retry-After date", () => throttled(new Date(Date.now() - 60_000).toUTCString()), 1_000],
+  ["a 403 with Retry-After", () => throttled("5", 403, "Forbidden"), 5_000],
+  [
+    "a 403 secondary rate limit without Retry-After",
+    () => throttled(undefined, 403, '{"message":"You have exceeded a secondary rate limit."}'),
+    60_000,
+  ],
+] as const) {
+  test(`waits ${expected}ms and retries after ${label}`, async (t) => {
+    t.mock.method(console, "error", () => {});
+    const { delays, sleep } = fakeSleep();
+    let calls = 0;
+    const result = await publishPrArtifacts(
+      fixture(t, ["first"]),
+      async () => {
+        calls += 1;
+        return calls === 1 ? response() : Response.json({ number: 1 });
+      },
+      sleep,
+    );
+    assert.deepEqual(delays, [expected]);
+    assert.deepEqual(result, { "first.html": `${artifactPage}/1` });
+  });
+}
+
+for (const date of ["Thu, 24 Dec 2026 12:00:30 GMT", "Thursday, 24-Dec-26 12:00:30 GMT", "Thu Dec 24 12:00:30 2026"]) {
+  test(`waits until the future Retry-After date ${date}`, async (t) => {
+    t.mock.method(console, "error", () => {});
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-24T12:00:00Z") });
+    const { delays, sleep } = fakeSleep();
+    let calls = 0;
+    await publishPrArtifacts(
+      fixture(t, ["first"]),
+      async () => {
+        calls += 1;
+        return calls === 1 ? throttled(date) : Response.json({ number: 1 });
+      },
+      sleep,
+    );
+    assert.deepEqual(delays, [30_000]);
+  });
+}
+
+// `Date.parse` reads these seconds as `12:00:00`, which would retry after 1s. The clock is pinned to that instant.
+for (const date of ["Thu, 24 Dec 2026 12:00:99 GMT", "Thursday, 24-Dec-26 12:00:99 GMT", "Thu Dec 24 12:00:99 2026"]) {
+  test(`waits 60000ms after the Retry-After date with impossible seconds ${date}`, async (t) => {
+    t.mock.method(console, "error", () => {});
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-24T12:00:00Z") });
+    const { delays, sleep } = fakeSleep();
+    let calls = 0;
+    await publishPrArtifacts(
+      fixture(t, ["first"]),
+      async () => {
+        calls += 1;
+        return calls === 1 ? throttled(date) : Response.json({ number: 1 });
+      },
+      sleep,
+    );
+    assert.deepEqual(delays, [60_000]);
   });
 }
 

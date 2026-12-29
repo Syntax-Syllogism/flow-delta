@@ -1,5 +1,5 @@
-import { Parser } from "xml2js";
 import { stripNodeProperties } from "./build-model.ts";
+import { parseFlowXml, type FlowXmlRoot } from "./flow-xml.ts";
 
 export const FLOW_RESOURCE_KINDS = [
   "formula",
@@ -31,11 +31,22 @@ const COLLECTION_BY_KIND: Record<FlowResourceKind, string> = {
 
 const NESTED_ARRAY_KEYS = new Set(["filters", "outputAssignments", "processMetadataValues"]);
 
+const KIND_ORDER = new Map<FlowResourceKind, number>(FLOW_RESOURCE_KINDS.map((kind, index) => [kind, index]));
+
+/** Orders resources by kind (in `FLOW_RESOURCE_KINDS` order), then by name. */
+export function compareResources(
+  left: Pick<FlowResource, "kind" | "name">,
+  right: Pick<FlowResource, "kind" | "name">,
+): number {
+  const byKind = (KIND_ORDER.get(left.kind) ?? 999) - (KIND_ORDER.get(right.kind) ?? 999);
+  return byKind !== 0 ? byKind : left.name.localeCompare(right.name);
+}
+
 export async function extractFlowResources(xml: string): Promise<FlowResource[]> {
-  const parsed = (await new Parser({ explicitArray: false }).parseStringPromise(xml)) as {
-    Flow?: Record<string, unknown>;
-  };
-  const flow = parsed.Flow;
+  return flowResourcesFrom(await parseFlowXml(xml));
+}
+
+export function flowResourcesFrom(flow: FlowXmlRoot): FlowResource[] {
   if (!flow) {
     return [];
   }
@@ -52,6 +63,8 @@ export async function extractFlowResources(xml: string): Promise<FlowResource[]>
       if (entry === undefined || entry === null || entry === "") {
         continue;
       }
+      // A nameless resource fails the whole Flow on purpose. Resources are keyed by kind and name, so
+      // skipping one would hide a change behind a diff that looks complete.
       if (!isPlainObject(entry) || typeof entry.name !== "string" || entry.name.length === 0) {
         throw new Error(`Flow resource in ${collection} is missing a name.`);
       }
@@ -62,11 +75,7 @@ export async function extractFlowResources(xml: string): Promise<FlowResource[]>
     }
   }
 
-  const kindOrder = new Map<FlowResourceKind, number>(FLOW_RESOURCE_KINDS.map((kind, index) => [kind, index]));
-  return resources.sort((left, right) => {
-    const byKind = (kindOrder.get(left.kind) ?? 999) - (kindOrder.get(right.kind) ?? 999);
-    return byKind !== 0 ? byKind : left.name.localeCompare(right.name);
-  });
+  return resources.sort(compareResources);
 }
 
 function normalizeNestedArrays(value: unknown): unknown {

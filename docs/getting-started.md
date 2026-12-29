@@ -86,6 +86,8 @@ src/
 
 test/
   semantic-diff.test.ts # Main test suite with fixtures
+  flow-resources.test.ts # Flow header and resource tests
+  flow-git-mode.test.ts # Flow Git-mode CLI tests
   org-flow.test.ts      # Offline org-mode runner, picker, and error tests
   parser.test.ts        # Parser regression suite
   report-core.test.ts   # Shared reporting-core tests + package/bin/build checks
@@ -153,6 +155,6 @@ XML (after)  ┘              (build-model)├─► FlowDiff ─► layout ─�
 - [Architecture](architecture.md), for the pipeline.
 - [Rendering](render.md), for the interactive HTML.
 - The fixtures in `fixtures/diff/`, for real change patterns.
-- [CONTRIBUTING.md](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.1/CONTRIBUTING.md), for code style and how to report issues.
+- [CONTRIBUTING.md](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.2/CONTRIBUTING.md), for code style and how to report issues.
 
 Stuck? Try [Debugging and troubleshooting](debugging.md), or open an issue on [GitHub](https://github.com/Syntax-Syllogism/flow-delta/issues).

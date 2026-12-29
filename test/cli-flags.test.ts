@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { spawn } from "node:child_process";
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdtempSync,
   mkdirSync,
@@ -15,8 +16,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { test, type TestContext } from "node:test";
 import { main as previewComment } from "../scripts/preview-comment.ts";
 import { readFlexiPageResults, readResults } from "../src/ci/report-core.ts";
@@ -50,6 +51,23 @@ function packagedRoot(): string {
   packagedRootDir = root;
   return root;
 }
+
+const { default: ElkLibrary } = await import("elkjs/lib/elk.bundled.js");
+const Elk = ElkLibrary as unknown as new () => { layout(graph: unknown): Promise<unknown> };
+await new Elk().layout({
+  id: "warmup",
+  layoutOptions: { "elk.algorithm": "layered", "elk.direction": "DOWN" },
+  children: [{ id: "node", width: 10, height: 10 }],
+  edges: [],
+});
+const packagedManifest = JSON.parse(readFileSync(join(packagedRoot(), "package.json"), "utf8")) as {
+  bin: Record<string, string>;
+};
+const packagedFlowMain = (
+  (await import(pathToFileURL(join(packagedRoot(), packagedManifest.bin["flow-delta"])).href)) as {
+    main: (argv: string[]) => Promise<void>;
+  }
+).main;
 
 for (const [product, fixture, label] of [
   ["flow", "diff/add_node", "add_node"],
@@ -274,26 +292,87 @@ function setupProject(t: TestContext, packageRoot = repoRoot) {
         },
       });
     },
+    runAsync(bin: string, args: string[], cwd = project) {
+      return new Promise<{ status: number; stdout: string; stderr: string }>((resolve) => {
+        const child = spawn(process.execPath, [join(packageRoot, manifest.bin[bin]), ...args], {
+          cwd,
+          stdio: ["ignore", "pipe", "pipe"],
+          env: {
+            PATH: "",
+            HOME: home,
+            USERPROFILE: home,
+            SystemRoot: process.env.SystemRoot,
+          },
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.setEncoding("utf8");
+        child.stderr.setEncoding("utf8");
+        child.stdout.on("data", (chunk: string) => {
+          stdout += chunk;
+        });
+        child.stderr.on("data", (chunk: string) => {
+          stderr += chunk;
+        });
+        child.on("error", (error) => resolve({ status: 1, stdout, stderr: `${stderr}${String(error)}` }));
+        child.on("close", (status) => resolve({ status: status ?? 1, stdout, stderr }));
+      });
+    },
   };
 }
 
-test("packaged entry points install and refresh their own skill without runtime credentials or npm", (t) => {
-  const { project, agents, installed, bins: names, run } = setupProject(t, packagedRoot());
+test("packaged entry points install and refresh their own skill without runtime credentials or npm", async (t) => {
+  const { project, agents, installed, bins: names, run, runAsync } = setupProject(t, packagedRoot());
+  const installArgs = ["agents", "install", "--agent", "codex", "--yes"];
+  const helpProject = join(dirname(project), "help project");
+  mkdirSync(helpProject);
+  // Help output is read-only, so all bins can report it concurrently in an
+  // empty project while the sequential installs run in the shared project.
+  const helpRunsPromise = Promise.all(
+    names.map(async (bin) => {
+      const [help, setupHelp] = await Promise.all([
+        runAsync(bin, ["--help"], helpProject),
+        runAsync(bin, ["agents", "install", "--help"], helpProject),
+      ]);
+      return { bin, help, setupHelp };
+    }),
+  );
+  assert.deepEqual(readdirSync(project), []);
+  // First installs share one project, so they stay sequential; the second
+  // install refreshes each bin against an independent copy of that project.
   for (const bin of names) {
-    const help = run(bin, ["--help"]);
+    const result = run(bin, installArgs);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, "");
+  }
+  const helpRuns = await helpRunsPromise;
+  for (const { bin, help, setupHelp } of helpRuns) {
     assert.equal(help.status, 0, help.stderr);
     assert.ok(help.stdout.includes(`${bin} agents install`));
-    const setupHelp = run(bin, ["agents", "install", "--help"]);
     assert.equal(setupHelp.status, 0, setupHelp.stderr);
     assert.match(setupHelp.stdout, /current project/);
   }
-  assert.deepEqual(readdirSync(project), []);
+  assert.deepEqual(readdirSync(helpProject), []);
+  assert.deepEqual(readdirSync(project), [".agents", "AGENTS.md"]);
+  const refreshes = await Promise.all(
+    names.map(async (bin) => {
+      const clone = join(dirname(project), `refresh-${bin}`);
+      cpSync(project, clone, { recursive: true });
+      const result = await runAsync(bin, installArgs, clone);
+      return { bin, clone, result };
+    }),
+  );
+  for (const { bin, clone, result } of refreshes) {
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    const skill = readFileSync(join(clone, ".agents", "skills", bin, "SKILL.md"), "utf8");
+    assert.ok(skill.startsWith(`---\nname: ${bin}\ndescription: `));
+    assert.equal(skill, readFileSync(join(repoRoot, "skills", bin, "SKILL.md"), "utf8"));
+    assert.equal(readFileSync(join(clone, "AGENTS.md"), "utf8").split(`<!-- ${bin}:agents:start -->`).length, 2);
+    assert.deepEqual(readdirSync(join(clone, ".agents", "skills")).sort(), [...names].sort());
+    assert.deepEqual(readdirSync(clone).sort(), [".agents", "AGENTS.md"]);
+  }
   for (const bin of names) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const result = run(bin, ["agents", "install", "--agent", "codex", "--yes"]);
-      assert.equal(result.status, 0, result.stderr);
-      assert.equal(result.stderr, "");
-    }
     const skill = readFileSync(join(installed, bin, "SKILL.md"), "utf8");
     assert.ok(skill.startsWith(`---\nname: ${bin}\ndescription: `));
     assert.equal(skill, readFileSync(join(repoRoot, "skills", bin, "SKILL.md"), "utf8"));
@@ -303,12 +382,41 @@ test("packaged entry points install and refresh their own skill without runtime 
   assert.deepEqual(readdirSync(project).sort(), [".agents", "AGENTS.md"]);
 });
 
-test("agent setup validates instructions and preserves CRLF and mode", (t) => {
-  const { agents, installed, run } = setupProject(t, packagedRoot());
-  const bin = "flow-delta";
+test("agent setup validates instructions and preserves CRLF and mode", async (t) => {
+  const { project, home, agents, installed } = setupProject(t, packagedRoot());
   const start = "<!-- flow-delta:agents:start -->";
   const end = "<!-- flow-delta:agents:end -->";
   const args = ["agents", "install", "--agent", "codex", "--yes"];
+  const main = packagedFlowMain;
+  async function runCli(argv: string[]): Promise<{ status: number; stdout: string; stderr: string }> {
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const originalCwd = process.cwd();
+    const originalLog = console.log;
+    const originalError = console.error;
+    const originalExitCode = process.exitCode;
+    const originalEnv = { PATH: process.env.PATH, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    process.chdir(project);
+    process.env.PATH = "";
+    process.env.HOME = home;
+    process.env.USERPROFILE = home;
+    process.exitCode = 0;
+    console.log = (line?: unknown) => stdout.push(String(line ?? ""));
+    console.error = (line?: unknown) => stderr.push(String(line ?? ""));
+    try {
+      await main(argv);
+    } finally {
+      process.chdir(originalCwd);
+      process.env.PATH = originalEnv.PATH;
+      process.env.HOME = originalEnv.HOME;
+      process.env.USERPROFILE = originalEnv.USERPROFILE;
+      console.log = originalLog;
+      console.error = originalError;
+    }
+    const status = process.exitCode ?? 0;
+    process.exitCode = originalExitCode;
+    return { status, stdout: `${stdout.join("\n")}\n`, stderr: `${stderr.join("\n")}\n` };
+  }
   for (const invalid of [
     start,
     `${end}\n${start}\n`,
@@ -317,13 +425,13 @@ test("agent setup validates instructions and preserves CRLF and mode", (t) => {
     Buffer.from([0xff]),
   ]) {
     writeFileSync(agents, invalid);
-    const result = run(bin, args);
+    const result = await runCli(args);
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /markers|UTF-8/);
     assert.deepEqual(readFileSync(agents), Buffer.from(invalid));
   }
   for (const agent of ["", "unknown-agent"]) {
-    const invalidAgent = run(bin, ["agents", "install", `--agent=${agent}`, "--yes"]);
+    const invalidAgent = await runCli(["agents", "install", `--agent=${agent}`, "--yes"]);
     assert.equal(invalidAgent.status, 1);
     assert.match(invalidAgent.stderr, /agent ID/);
   }
@@ -334,7 +442,7 @@ test("agent setup validates instructions and preserves CRLF and mode", (t) => {
     mode: 0o640,
   });
   const mode = statSync(agents).mode;
-  const result = run(bin, args);
+  const result = await runCli(args);
   assert.equal(result.status, 0, result.stderr);
   const content = readFileSync(agents, "utf8");
   assert.ok(content.startsWith(`\uFEFF# My project\r\n\r\n${start}\r\n### flow-delta`));
@@ -438,7 +546,7 @@ test("Flow CLI rejects flags belonging to other input modes before creating outp
   }
 });
 
-test("Flow and FlexiPage Git artifacts preserve same-label, Unicode and repeated basenames", (t) => {
+test("Flow and FlexiPage Git artifacts preserve same-label, Unicode and repeated basenames", async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "flow-delta-colliding-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args: string[]) => {
@@ -468,17 +576,20 @@ test("Flow and FlexiPage Git artifacts preserve same-label, Unicode and repeated
   writeFileSync(join(cwd, "metadata", "one/Échéance.flow-meta.xml"), changedFlow);
   writeFileSync(join(cwd, "metadata", "one/Échéance.flexipage-meta.xml"), page.replace("RecordPage", "AppPage"));
   git("commit", "-qam", "after");
-  for (const [bin, metadata] of [
-    ["cli", "flow"],
-    ["flexipage-cli", "flexipage"],
-  ]) {
+  for (const [bin, main, metadata] of [
+    ["cli", flowMain, "flow"],
+    ["flexipage-cli", flexipageMain, "flexipage"],
+  ] as const) {
     const out = join(cwd, bin);
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--import",
-        "tsx",
-        `src/${bin}.ts`,
+    const errors: string[] = [];
+    const originalLog = console.log;
+    const originalError = console.error;
+    const originalExitCode = process.exitCode;
+    console.log = () => {};
+    console.error = (line?: unknown) => errors.push(String(line ?? ""));
+    process.exitCode = 0;
+    try {
+      await main([
         "--from",
         "HEAD~",
         "--to",
@@ -490,10 +601,14 @@ test("Flow and FlexiPage Git artifacts preserve same-label, Unicode and repeated
         "--out",
         out,
         "--json",
-      ],
-      { cwd: repoRoot, encoding: "utf8" },
-    );
-    assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+      ]);
+    } finally {
+      console.log = originalLog;
+      console.error = originalError;
+    }
+    const status = process.exitCode ?? 0;
+    process.exitCode = originalExitCode;
+    assert.equal(status, 0, errors.join("\n"));
     const files = readdirSync(out);
     const diffs = files.filter((file) => file.endsWith(".diff.json"));
     assert.equal(diffs.length, names.length);

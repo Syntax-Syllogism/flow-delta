@@ -9,7 +9,7 @@ The package ships a second binary, `flow-delta-gitlab`, for merge-request report
 
 ## Sample pipeline
 
-[`examples/gitlab-ci.yml`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.1/examples/gitlab-ci.yml) is the supported recipe. It:
+[`examples/gitlab-ci.yml`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.2/examples/gitlab-ci.yml) is the supported recipe. It:
 
 - runs on merge-request pipelines only;
 - sets `GIT_DEPTH: 0` so the base SHA is available;
@@ -35,7 +35,7 @@ Use `$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA` instead. GitLab sets it to the real so
 
 To check which style a project uses, print the variables in the job. `$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA` is non-empty, and differs from `$CI_COMMIT_SHA`, exactly when merged results or merge trains are in use.
 
-The smoke harness, [`scripts/smoke-gitlab.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.1/scripts/smoke-gitlab.ts), uses the same shape. It seeds a dedicated sample repo, pushes a base `master` branch and a smoke/e2e feature branch, prunes stale local branches for the configured prefix, closes earlier open smoke MRs for that prefix targeting the base branch (posting a superseded note and deleting their remote branches), and opens the MR with a generated description listing the collected fixtures and what to check. It uses `git` and [`glab`](https://docs.gitlab.com/cli/), so `glab auth status` must succeed for the target GitLab host before you run it.
+The smoke harness, [`scripts/smoke-gitlab.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.2/scripts/smoke-gitlab.ts), uses the same shape. It seeds a dedicated sample repo, pushes a base `master` branch and a smoke/e2e feature branch, prunes stale local branches for the configured prefix, closes earlier open smoke MRs for that prefix targeting the base branch (posting a superseded note and deleting their remote branches), and opens the MR with a generated description listing the collected fixtures and what to check. It uses `git` and [`glab`](https://docs.gitlab.com/cli/), so `glab auth status` must succeed for the target GitLab host before you run it.
 
 ```bash
 npm run smoke:gitlab -- --remote-url <gitlab-repo-url>
@@ -86,7 +86,7 @@ Then comes a short summary header, one row per changed flow, and a `View` link t
 - Resources counts added, removed, and modified flow resources across `formulas`, `constants`, `variables`, `choices`, `textTemplates`, `dynamicChoiceSets`, and `stages`.
 - The artifact URL points at the job-artifact browse route under `CI_PROJECT_URL`.
 
-To preview the Markdown for a before and after pair without the full smoke harness (no tarball build, no sample repo, no push), use [`scripts/preview-comment.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.1/scripts/preview-comment.ts):
+To preview the Markdown for a before and after pair without the full smoke harness (no tarball build, no sample repo, no push), use [`scripts/preview-comment.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.2/scripts/preview-comment.ts):
 
 ```bash
 npm run preview:comment -- --product flow \
@@ -113,7 +113,7 @@ A third binary, `flow-delta-github`, brings the same reporting to GitHub pull re
 
 ### Sample workflow
 
-[`examples/github-actions.yml`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.1/examples/github-actions.yml) is the supported recipe. It:
+[`examples/github-actions.yml`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.2/examples/github-actions.yml) is the supported recipe. It:
 
 - runs on `pull_request`;
 - grants `permissions: { contents: read, pull-requests: write }`;
@@ -136,12 +136,16 @@ The reporter reads these `GITHUB_*` variables by default. CLI flags override the
 | `GITHUB_SHA`                      | Commit shown in the comment footer                                      |
 | `GITHUB_TOKEN`                    | Needs `permissions: pull-requests: write` to publish and comment        |
 | `--artifact-urls <manifest.json>` | Optional map of `<artifact>.html` to a live-render URL                  |
+| `--bot-login <login>`             | Bot login for an installation token, instead of asking GraphQL          |
 
 ### The comment, and how it stays sticky
 
-The marker, table, and `changedFlowAttributes` rule are the same as GitLab's. `isZeroSummary` lives in the shared core, so a pure deactivation produces a comment on both platforms. The reporter finds its comment **by marker only**. It never calls `GET /user`, because the Actions `GITHUB_TOKEN` is an installation token that posts as `github-actions[bot]` and can't call that endpoint. That makes the GitHub reporter simpler than the GitLab one.
+The marker, table, and `changedFlowAttributes` rule are the same as GitLab's. `isZeroSummary` lives in the shared core, so a pure deactivation produces a comment on both platforms. The reporter updates only a comment that starts with the whole marker, followed by a line break, and whose author is the token's own identity, so quote-replies and comments from other accounts are left alone. A custom `--marker` can span several lines. It asks `GET /user` for the token's user id. Installation tokens, including the Actions `GITHUB_TOKEN`, get `403` from that endpoint, so for them it asks the GraphQL API for `viewer { login }` and matches that login. `--bot-login '<app-slug>[bot]'` supplies the login and skips that query. If GitHub refuses the query with `Resource not accessible by integration`, the reporter updates nothing: it posts a new comment when there are changes to report, and does nothing when there are none. Any other reply without a login, including a rate limit, fails the reporter before it writes a comment.
 
-- The reporter lists PR comments in `src/ci/github-adapter.ts` with `per_page=100`, paging until a short page, and then matches the marker.
+Changing the identity that posts, for example from a personal access token to `GITHUB_TOKEN`, posts one new comment, because the new identity doesn't match the older comment.
+
+- The reporter lists PR comments in `src/ci/github-adapter.ts` with `per_page=100`, paging until a short page, and then matches the marker and the author. It looks up the token's identity only when a comment starts with the marker.
+- Every reporter HTTP request, on GitHub and GitLab, times out after 30 seconds.
 - Changes with no existing sticky comment: `POST` to `/repos/{owner}/{repo}/issues/{pr}/comments`.
 - An existing sticky comment: `PATCH` `/repos/{owner}/{repo}/issues/comments/{id}`.
 - No PR number can be found (for example, the workflow ran on `push`): the reporter does nothing.
@@ -153,6 +157,8 @@ The marker, table, and `changedFlowAttributes` rule are the same as GitLab's. `i
 The reporters automatically publish one HTML render per changed flow or page to the pull request's **Artifacts** tab. **View** opens that artifact. Each artifact is associated with the PR head when the reporter can resolve it. Reruns publish under the same name for the same identity. Switching from `GITHUB_TOKEN` to a personal access token can create a second set. Use a workflow `concurrency` group per PR with `cancel-in-progress: true` to prevent older runs from finishing last.
 
 If publishing fails, the reporter logs the error to stderr, posts the comment, and links affected rows to the workflow run. Keep the workflow's `actions/upload-artifact` steps so reviewers can download the zip, extract it, and open the self-contained HTML offline. If any **View** link opens a PR artifact, the comment also links to the workflow run for reviewers without the preview.
+
+GitHub can throttle artifact uploads with a `429`, or a `403` secondary rate limit. The reporters wait as long as `Retry-After` asks (between 1 and 60 seconds, or 60 seconds without it) and retry, up to 3 times per artifact and for at most 2 minutes of total waiting per reporter. A large PR can add that waiting to the job time, so up to 4 minutes when both FlowDelta and FlexiPageDelta run. When the retries or the waiting run out, the reporter stops uploading, keeps the links it already has, and logs how many artifacts it did not attempt.
 
 With `--artifact-urls <manifest.json>`, the reporter reads a JSON object shaped like `{ "My_Flow.html": "https://..." }`. It matches the manifest key to the `.diff.json` filename with the suffix replaced by `.html`. For a match, **View** opens the manifest URL and **PR artifact** opens the GitHub copy when publishing succeeds. A missing, empty, malformed, or non-object manifest counts as empty, and values that aren't `http://` or `https://` strings are ignored.
 
@@ -199,19 +205,19 @@ This gives you a stable base URL, and it's what the demo uses. CI uploads to R2 
 ${ARTIFACT_BASE_URL}/${GITHUB_REPOSITORY}/${PR}/${GITHUB_SHA}/${stem}.html?exp=<unixSeconds>&sig=<hmac>
 ```
 
-The HMAC is SHA-256 over `${key}:${exp}`, using `ARTIFACT_HMAC_KEY`. The Worker template in [`examples/cloudflare-worker/`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.1/examples/cloudflare-worker/) recomputes the signature, rejects expired or tampered links, reads the object through its R2 binding, and streams it with `content-type: text/html`.
+The HMAC is SHA-256 over `${key}:${exp}`, using `ARTIFACT_HMAC_KEY`. The Worker template in [`examples/cloudflare-worker/`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.2/examples/cloudflare-worker/) recomputes the signature, rejects expired or tampered links, reads the object through its R2 binding, and streams it with `content-type: text/html`.
 
 One-time setup:
 
 1. Install and sign in to Wrangler: `npm i -g wrangler && wrangler login`.
-2. Copy [`examples/cloudflare-worker/`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.1/examples/cloudflare-worker/), set `bucket_name` in `wrangler.toml`, and deploy it.
+2. Copy [`examples/cloudflare-worker/`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.2/examples/cloudflare-worker/), set `bucket_name` in `wrangler.toml`, and deploy it.
 3. Set the required Worker secret with `wrangler secret put ARTIFACT_HMAC_KEY`. Until configured, the Worker returns HTTP 503 without reading R2.
 4. Add the GitHub secrets `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `ARTIFACT_HMAC_KEY` (the same HMAC value).
 5. Add the GitHub variable `ARTIFACT_BASE_URL` with the Worker URL.
 
 The example workflow publishes under the key `${GITHUB_REPOSITORY}/${{ github.event.number }}/$GITHUB_SHA/${stem}.html`, so reruns and stale PRs don't collide. It always keeps the default `actions/upload-artifact` step as a fallback that needs no infrastructure.
 
-The GitHub smoke harness, [`scripts/smoke-github.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.1/scripts/smoke-github.ts), creates or reuses `Syntax-Syllogism/flow-delta-example`, seeds fixture "before" files on `main`, pushes fixture "after" files to a smoke branch, writes the Worker-backed workflow, prunes stale local branches for the configured prefix, closes earlier open smoke PRs for that prefix targeting the base branch (posting a superseded comment and deleting their branches), and opens the PR with `gh pr create` using a generated body listing the collected fixtures and what to check. It assumes the repo secrets and the Worker already exist. Those one-time owner setup steps aren't automated on purpose.
+The GitHub smoke harness, [`scripts/smoke-github.ts`](https://github.com/Syntax-Syllogism/flow-delta/blob/v0.14.2/scripts/smoke-github.ts), creates or reuses `Syntax-Syllogism/flow-delta-example`, seeds fixture "before" files on `main`, pushes fixture "after" files to a smoke branch, writes `examples/github-actions.yml` with only the install line changed to the local tarball, prunes stale local branches for the configured prefix, closes earlier open smoke PRs for that prefix targeting the base branch (posting a superseded comment and deleting their branches), and opens the PR with `gh pr create` using a generated body listing the collected fixtures and what to check. It assumes the repo secrets and the Worker already exist. Those one-time owner setup steps aren't automated on purpose.
 
 `test/report-core.test.ts` and `test/github-report.test.ts` cover the helper functions and the API orchestration.
 

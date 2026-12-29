@@ -8,6 +8,8 @@ export const runGit: GitRunner = (repo, args) => {
   try {
     return execFileSync("git", ["-C", repo, ...args], {
       encoding: "utf8",
+      // Keep git's messages in one language for anyone reading or matching them.
+      env: { ...process.env, LC_ALL: "C" },
       stdio: ["ignore", "pipe", "pipe"],
       maxBuffer: GIT_MAX_BUFFER,
     });
@@ -18,14 +20,3 @@ export const runGit: GitRunner = (repo, args) => {
     throw error;
   }
 };
-
-export function isMissingGitPathError(error: unknown): boolean {
-  const details = error as { stderr?: unknown; message?: unknown };
-  const message = String(details.stderr ?? details.message ?? error ?? "");
-  return (
-    message.includes("does not exist in") ||
-    message.includes("exists on disk, but not in") ||
-    message.includes("pathspec") ||
-    message.includes("fatal: path")
-  );
-}

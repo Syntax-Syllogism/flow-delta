@@ -27,18 +27,21 @@ The exit code is the gate. It runs before build and tests in `prepublishOnly`, a
 - `test/parser.test.ts`: the vendored parser's own suite, ported to `node:test`. It shows the Apache-2.0 parser behaves the same under Node. See [vendoring.md](vendoring.md).
 - `test/org-flow.test.ts`: offline org-mode coverage. Tooling version parsing, exact retrieve-path resolution, token-leak protection, picker formatting and defaults, dispatch, error mapping, and non-TTY behavior.
 - `test/org-sfd.test.ts`: offline coverage of the `sfd` path and the `sf`/`sfd` choice. `FLOW_DELTA_SF_CLI` parsing, sfd query and retrieve parity with `sf`, auto fallback and forced-`sfd` errors, `sf`-only mode, debug fallback reasons, and discarding partial sfd retrieves before the `sf` retry.
-- `test/semantic-diff.test.ts`: the core of FlowDelta. Canonicalization, flow-header and flow-resource extraction, `deepDiff` paths, node/edge/header/resource classification, edge-id rules, the HTML render (including the Resources popover and escaping), the CLI in file, git, org, and as-built snapshot modes, and the real before/after fixture assertions.
-- `test/metadata-io.test.ts`: the shared metadata and Git IO contract. Literal and supported glob matching, separator normalization, union and changed-only discovery, deterministic paths, and Git error handling.
+- `test/semantic-diff.test.ts`: the core of FlowDelta. Canonicalization, `deepDiff` paths, node/edge/header classification, edge-id rules, the HTML render (including the Resources popover and escaping), the CLI in file and as-built file modes, and the real before/after fixture assertions.
+- `test/flow-resources.test.ts`: flow-header and flow-resource extraction, resource classification and ordering, the single shared XML parse, and the resource summaries the CLI prints.
+- `test/flow-git-mode.test.ts` and `test/flexipage-git-mode.test.ts`: each product's CLI in Git mode, including the as-built Git form for Flows.
+- `test/flow-helpers.ts`, `test/git-helpers.ts`, and `test/flexipage-builders.ts`: shared test helpers. They are not test files.
+- `test/metadata-io.test.ts`: the shared metadata and Git IO contract. Literal and supported glob matching, separator normalization, union and changed-only discovery, deterministic paths, added and deleted files, bad refs, and Git error handling.
 - `test/report-core.test.ts`: the reporting core shared by both products and both CI platforms (`buildComment`, the vocabulary-driven builder, `isZeroSummary`, `findStickyNote`). Also the package, bin, and build smoke checks for all six published binaries.
 - `test/gitlab-report.test.ts`: GitLab reporting. The artifact-URL scheme and the sticky-note `upsertComment` behavior (list, then PUT or POST).
-- `test/github-pr-artifacts.test.ts`: GitHub PR artifact publishing. The artifacts API request body and naming, head-SHA resolution, 429 retry, skip and stop rules for failed uploads, skipping missing HTML with no API calls, and the artifact URL returned for each file.
-- `test/github-report.test.ts`: GitHub reporting. The artifact-URL scheme, the issue-comments `upsertComment` behavior (list, then PATCH or POST, no `/user` call), and `main()` orchestration (PR-number resolution from `GITHUB_EVENT_PATH` or `--pr`, no-op paths, attribute-only diffs). See [ci.md](ci.md) for the reporting flows themselves.
+- `test/github-pr-artifacts.test.ts`: GitHub PR artifact publishing. The artifacts API request body and naming, head-SHA resolution, throttle retries (`429` and `403` secondary rate limits) within the retry and wait limits, skip and stop rules for failed uploads, skipping missing HTML with no API calls, and the artifact URL returned for each file.
+- `test/github-report.test.ts`: GitHub reporting. The artifact-URL scheme, the issue-comments `upsertComment` behavior (list, match on marker and author, then PATCH or POST, for personal and installation tokens), and `main()` orchestration (PR-number resolution from `GITHUB_EVENT_PATH` or `--pr`, no-op paths, attribute-only diffs). See [ci.md](ci.md) for the reporting flows themselves.
 - `test/compact-format.test.ts`: the `--format md|json` output for comparisons and as-built snapshots, including the stdout-only contract, the `flow-delta/compact@1` schema, and the as-built `--file`, `--org`, and `--repo` forms through `main()`.
 - `test/outline.test.ts`: the as-built execution outline (`--as-built --format md`). It compares goldens in `test/goldens/outline/` and checks decisions, loops, fault paths, cycles, missing starts, and unreachable elements.
 - `test/cli-flags.test.ts`: the `--version` and unknown-option behavior of all six published binaries. Each prints `<bin> <package version>` and creates no output directory, and unknown options don't throw. See [cli.md](cli.md#help-and-version). Also `agents install` from packaged entry points, with no npm on `PATH`: native skill copies, managed `AGENTS.md` blocks (including CRLF, BOM, mode, and symlink preservation), the confirmation rules for replacing a modified skill, and `--agent` target selection. See [agents.md](agents.md).
 - `test/sync-example-version.test.ts`: the release version sync, which must update the single `^major.minor` FlowDelta pin in both `examples/github-actions.yml` and `examples/gitlab-ci.yml`.
 - `test/smoke-common.test.ts`: the shared smoke-harness helpers used by both the GitLab and GitHub smoke scripts (for example `renameFlowMetadata`, `stageAndCommit`, `buildSmokeReviewBody`, `isSmokeBranch`, `selectSupersededReviews`, and `pruneLocalSmokeBranches`), plus GitLab remote-URL parsing.
-- `test/smoke-github.test.ts`: the GitHub smoke entrypoint and generated workflow, including both Flow and FlexiPage diff and report pipelines.
+- `test/smoke-github.test.ts`: the GitHub smoke entrypoint and workflow, including that the workflow is `examples/github-actions.yml` with only the install line substituted.
 - `test/smoke-report.test.ts`: tests for the smoke report verification helpers in `scripts/smoke-report.mjs` (comment table parsing with Unicode minus and ASCII hyphen, suffix matching, exact-count checks, PR artifact URL validation, and HTML diff/resource/filter assertions).
 - `docs-site/test/docs-site.test.mjs`: the documentation site's own suite, run by `npm test` in `docs-site/` (and by its `npm run build`). It covers `llms.txt`, README as the site index, rewritten links, pinned source URLs, the favicon, and self-hosted fonts (no Google Fonts references). See [docs-site.md](docs-site.md).
 
@@ -113,8 +116,10 @@ The focused suite also locks down:
 - parser shape coverage;
 - orphan GUID facets;
 - outline rendering;
-- CLI file mode; and
-- CLI git mode against two temporary commits.
+- CLI file mode;
+- CLI rejection of conflicting or incomplete mode flags, with no output directory left behind.
+
+CLI git mode against two temporary commits is covered in `test/flexipage-git-mode.test.ts`.
 
 ## Adding a diff fixture
 

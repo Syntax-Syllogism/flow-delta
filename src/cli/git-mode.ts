@@ -3,7 +3,7 @@ import { discoverGitMetadataFiles } from "../io/discover-git-metadata.ts";
 import { readMetadataFromGit } from "../io/read-metadata.ts";
 import { emptyModel } from "../model/build-model.ts";
 import { gitArtifactEntries } from "../util/file-name.ts";
-import { buildModelWithHeader, writeArtifact, type Artifact, type RunContext } from "./artifacts.ts";
+import { buildFullModel, writeArtifact, type Artifact, type RunContext } from "./artifacts.ts";
 import type { RunMode } from "./options.ts";
 
 export async function runGitMode(input: Extract<RunMode, { kind: "git" }>, context: RunContext): Promise<Artifact[]> {
@@ -12,8 +12,8 @@ export async function runGitMode(input: Extract<RunMode, { kind: "git" }>, conte
   return await runGitArtifacts(files, context, async (file, stem) => {
     const oldXml = readMetadataFromGit(repo, from, file);
     const newXml = readMetadataFromGit(repo, to, file);
-    const oldModel = oldXml === null ? emptyModel() : await buildModelWithHeader(oldXml);
-    const newModel = newXml === null ? emptyModel() : await buildModelWithHeader(newXml);
+    const oldModel = oldXml === null ? emptyModel() : await buildFullModel(oldXml);
+    const newModel = newXml === null ? emptyModel() : await buildFullModel(newXml);
     const artifact: Artifact = {
       diff: diffModel(oldModel, newModel),
       source: { kind: "git", from, to, path: file },

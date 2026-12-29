@@ -83,6 +83,7 @@ npx flexipage-delta \
   --json
 ```
 
+- File mode (`--old`, `--new`) and Git mode (`--from`, `--to`, `--repo`, `--path`, `--changed-only`) are mutually exclusive. Flags from both modes are rejected as conflicting, with exit code 1, before any input is read or the output directory is created. This matches the [FlowDelta CLI](cli.md).
 - `--path` accepts a literal path, or a glob using `*`, `**`, and `?`.
 - Added and deleted pages are found from the union of both refs. Output stems come from the file path, not the page label. See [output naming](cli.md#output).
 - Each page writes `<stem>.html`. With `--json`, it also writes `<stem>.diff.json`.
@@ -183,12 +184,14 @@ The `nestedDynamicForms` pair covers transitive tab, accordion, field-section, a
 - wireframe rollup counts and direct-region aggregation;
 - multi-container digest grouping;
 - pill-versus-row click isolation and digest drill-down and back navigation; and
-- CLI file mode and CLI git mode.
+- CLI file mode and rejection of conflicting or incomplete mode flags before the output directory is created.
 
-Run the focused suite:
+CLI Git mode is covered by `test/flexipage-git-mode.test.ts`.
+
+Run the focused suites:
 
 ```bash
-node --import tsx --test test/flexipage-delta.test.ts
+node --import tsx --test test/flexipage-delta.test.ts test/flexipage-git-mode.test.ts
 ```
 
 The pure canonicalization boundary is also tested directly with hand-built `PageModel` values, without going through `xml2js`:

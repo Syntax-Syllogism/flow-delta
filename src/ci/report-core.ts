@@ -57,6 +57,13 @@ export interface FlexiPageResult extends DiffLinks {
   pageChanges?: PageDiff["pageChanges"];
 }
 
+export const REQUEST_TIMEOUT_MS = 30_000;
+
+/** Every reporter HTTP request goes through this, so a stalled connection cannot hang a CI step. */
+export function fetchWithTimeout(fetchImpl: typeof fetch, url: string, init: RequestInit = {}): Promise<Response> {
+  return fetchImpl(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+}
+
 export interface ReportNote {
   id: number;
   body: string;

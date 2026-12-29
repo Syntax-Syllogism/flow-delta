@@ -17,7 +17,7 @@ From a source checkout, run the TypeScript entry point through the local runner:
 
 The CLI has four modes. They're mutually exclusive, and the flags you pass select one.
 
-Choose one input mode per invocation. FlowDelta rejects flags from other modes before reading inputs or creating the output directory. In Git mode, `--changed-only` belongs to comparisons, and `--at` belongs to snapshots.
+Choose one input mode per invocation. FlowDelta rejects flags from other modes before reading inputs or creating the output directory. In Git mode, `--changed-only` belongs to comparisons, and `--at` belongs to snapshots. `flexipage-delta` applies the same rule to its file and Git flags; see [FlexiPageDelta CLI](#flexipagedelta-cli).
 
 ## As-built mode: render one current Flow
 
@@ -138,7 +138,7 @@ On Windows, FlowDelta uses the `sfd.cmd` and `sf.cmd` shims. The shell that laun
 `--help` (or `-h`) prints the usage text. `--version` prints the binary name and the package version, then exits:
 
 ```bash
-npx flow-delta --version      # flow-delta 0.11.0
+npx flow-delta --version      # flow-delta <package version>
 ```
 
 All six binaries in the package support both flags: `flow-delta`, `flexipage-delta`, `flow-delta-gitlab`, `flow-delta-github`, `flexipage-delta-gitlab`, and `flexipage-delta-github`. `--version` is checked before any other argument is parsed, so it doesn't read inputs or write output, even when other flags are present. An unknown option exits with code 1 and an error message instead of a stack trace.
@@ -235,5 +235,7 @@ npx flexipage-delta \
   --changed-only \
   --json
 ```
+
+File mode and Git mode are mutually exclusive. As in the FlowDelta CLI, passing flags from both (for example `--old` with `--from` or `--changed-only`) fails with a `Conflicting mode flags` error and exit code 1. An incomplete mode, such as `--old` without `--new`, also fails. Both are rejected before any input is read or the output directory is created.
 
 The output is `<stem>.html`, plus `<stem>.diff.json` with JSON output on. Stems follow the [output naming rules](#output). The summary counts components, regions, region metadata changes, and page attributes. See [flexipage.md](flexipage.md) for the identity and canonicalization rules and how the outline behaves.

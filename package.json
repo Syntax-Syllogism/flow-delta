@@ -1,6 +1,6 @@
 {
   "name": "@syntax-syllogism/flow-delta",
-  "version": "0.14.1",
+  "version": "0.14.2",
   "type": "module",
   "description": "Semantic visual diff for Salesforce Flows",
   "license": "MIT",
@@ -48,7 +48,7 @@
     "happy-dom": "^21.0.4",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.0",
-    "markdownlint-cli2": "^0.24.0",
+    "markdownlint-cli2": "^0.25.0",
     "prettier": "^3.9.9",
     "tsx": "^4.19.0",
     "typescript": "^7.0.2"

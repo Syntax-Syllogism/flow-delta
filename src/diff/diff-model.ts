@@ -1,6 +1,6 @@
 import type { GraphEdge, GraphModel, GraphNode, NodeType } from "../model/graph-model.ts";
 import { FLOW_HEADER_KEYS } from "../model/flow-header.ts";
-import { FLOW_RESOURCE_KINDS, type FlowResource, type FlowResourceKind } from "../model/flow-resources.ts";
+import { compareResources, type FlowResource, type FlowResourceKind } from "../model/flow-resources.ts";
 import { changeSummary, nodeSummary } from "../model/node-summary.ts";
 import { deepDiff, type PropertyChange } from "./deep-diff.ts";
 
@@ -196,11 +196,7 @@ function diffResources(oldModel: GraphModel, newModel: GraphModel): ResourceDiff
     });
   }
 
-  const kindOrder = new Map<FlowResourceKind, number>(FLOW_RESOURCE_KINDS.map((kind, index) => [kind, index]));
-  return diffs.sort((left, right) => {
-    const byKind = (kindOrder.get(left.kind) ?? 999) - (kindOrder.get(right.kind) ?? 999);
-    return byKind !== 0 ? byKind : left.name.localeCompare(right.name);
-  });
+  return diffs.sort(compareResources);
 }
 
 function indexResources(resources: FlowResource[]): Map<string, FlowResource> {

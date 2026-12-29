@@ -2,6 +2,7 @@ import { agentsUsage } from "../util/agents-install.ts";
 import { parseArgs } from "node:util";
 import { versionLine } from "../util/version.ts";
 import {
+  fetchWithTimeout,
   findStickyNote,
   type ReporterProduct,
   resolveInputDir,
@@ -160,7 +161,8 @@ async function listNotes(
   let page = 1;
 
   while (true) {
-    const response = await fetchImpl(
+    const response = await fetchWithTimeout(
+      fetchImpl,
       `${env.apiUrl}/projects/${env.projectId}/merge_requests/${env.mergeRequestIid}/notes?per_page=100&page=${page}`,
       { headers },
     );
@@ -174,7 +176,7 @@ async function listNotes(
 }
 
 async function requestJson<T>(fetchImpl: typeof fetch, url: string, init: RequestInit, label = url): Promise<T> {
-  const response = await fetchImpl(url, init);
+  const response = await fetchWithTimeout(fetchImpl, url, init);
   return parseResponse<T>(response, label);
 }
 

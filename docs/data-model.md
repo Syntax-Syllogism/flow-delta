@@ -229,7 +229,7 @@ Before diffing, `GraphNode.properties` are normalized in three steps:
    - Array keys not in this list stay positional (for example decision rules and assignment items).
    - `filters` are the exception within that list: when the containing object's `filterLogic` is present and anything other than `and` or `or` (for example `1 AND 2`), they keep document order so a reorder is reported. This applies to elements and flow resources.
 
-For flow resources (`src/model/flow-resources.ts`), singleton root collections and nested `filters`, `outputAssignments`, and `processMetadataValues` are normalized to arrays before `stripNodeProperties` runs with `topLevel = false`. `name` is deleted from `properties` while `description` and other fields are preserved. If either model has `resources === undefined`, `diffModel` reports no resource changes.
+For flow resources (`src/model/flow-resources.ts`), singleton root collections and nested `filters`, `outputAssignments`, and `processMetadataValues` are normalized to arrays before `stripNodeProperties` runs with `topLevel = false`. `name` is deleted from `properties` while `description` and other fields are preserved. If either model has `resources === undefined`, `diffModel` reports no resource changes. A resource without a `name` fails the whole Flow rather than being skipped, because resources are matched by kind and name and skipping one would hide a change. As-built snapshots don't extract resources.
 
 ## Common property shapes
 

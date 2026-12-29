@@ -1,8 +1,5 @@
 import { parseArgs } from "node:util";
-import { FlowParser } from "../src/parser/flow_parser.ts";
-import { buildModel } from "../src/model/build-model.ts";
-import { extractFlowHeader } from "../src/model/flow-header.ts";
-import { extractFlowResources } from "../src/model/flow-resources.ts";
+import { buildFullModel } from "../src/cli/artifacts.ts";
 import { diffModel } from "../src/diff/diff-model.ts";
 import { readMetadataFromFile } from "../src/io/read-metadata.ts";
 import { parseFlexiPage } from "../src/flexipage/parse.ts";
@@ -67,8 +64,8 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
 async function buildFlowResults(olds: string[], news: string[], artifactUrlBase: string): Promise<FlowResult[]> {
   const results: FlowResult[] = [];
   for (let index = 0; index < olds.length; index += 1) {
-    const oldModel = await buildFlowModelWithHeader(olds[index]);
-    const newModel = await buildFlowModelWithHeader(news[index]);
+    const oldModel = await buildFullModel(readMetadataFromFile(olds[index]));
+    const newModel = await buildFullModel(readMetadataFromFile(news[index]));
     const diff = diffModel(oldModel, newModel);
     results.push({
       flowName: diff.flowName,
@@ -78,14 +75,6 @@ async function buildFlowResults(olds: string[], news: string[], artifactUrlBase:
     });
   }
   return results;
-}
-
-async function buildFlowModelWithHeader(path: string) {
-  const xml = readMetadataFromFile(path);
-  const model = buildModel(await new FlowParser(xml).generateFlowDefinition());
-  model.header = await extractFlowHeader(xml);
-  model.resources = await extractFlowResources(xml);
-  return model;
 }
 
 async function buildFlexiPageResults(

@@ -27,8 +27,7 @@ test("GitHub smoke workflow runs and reports both metadata products", () => {
 
   assert.match(workflow, /name: flow-delta-out[\s\S]*path: flow-delta-out/);
   assert.match(workflow, /name: flexipage-delta-out[\s\S]*path: flexipage-delta-out/);
-  assert.match(workflow, /name: Publish to R2 \+ sign\n\s+env:\n\s+AWS_DEFAULT_REGION: auto\n/);
-  assert.match(workflow, /name: Publish FlexiPage to R2 \+ sign\n\s+env:\n\s+AWS_DEFAULT_REGION: auto\n/);
+  assert.match(workflow, /name: Publish to R2 \+ sign\n[\s\S]*?env:\n\s+AWS_DEFAULT_REGION: auto\n/);
   assert.match(workflow, /r2-publish\.mjs flow-delta-out/);
   assert.match(workflow, /r2-publish\.mjs flexipage-delta-out/);
   assert.match(workflow, /flow-delta-github --in flow-delta-out --artifact-urls flow-delta-out\/urls\.json/);
@@ -36,6 +35,23 @@ test("GitHub smoke workflow runs and reports both metadata products", () => {
     workflow,
     /flexipage-delta-github --in flexipage-delta-out --artifact-urls flexipage-delta-out\/urls\.json/,
   );
+});
+
+test("GitHub smoke workflow is the shipped example with only the install line changed", () => {
+  const example = readFileSync("examples/github-actions.yml", "utf8").replace(/\r\n/g, "\n").split("\n");
+  const workflow = buildSmokeWorkflow("flow-delta.tgz").split("\n");
+
+  assert.equal(workflow.length, example.length);
+  const changed = workflow.flatMap((line, index) => (line === example[index] ? [] : [[example[index], line]]));
+  assert.equal(changed.length, 1);
+  assert.match(changed[0][0], /^ +- run: npm install --no-save @syntax-syllogism\/flow-delta@\S+$/);
+  assert.equal(changed[0][1].trim(), "- run: npm install --no-save ./flow-delta.tgz");
+});
+
+test("GitHub smoke workflow fails loudly when the install line cannot be substituted", () => {
+  const install = "- run: npm install --no-save @syntax-syllogism/flow-delta@^0.14\n";
+  assert.throws(() => buildSmokeWorkflow("flow-delta.tgz", "name: FlowDelta\n"), /install line .* found 0/);
+  assert.throws(() => buildSmokeWorkflow("flow-delta.tgz", install + install), /install line .* found 2/);
 });
 
 test(

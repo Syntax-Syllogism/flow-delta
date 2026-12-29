@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { discoverGitMetadataFiles, discoverGitMetadataFilesAtRef } from "../src/io/discover-git-metadata.ts";
-import type { GitRunner } from "../src/io/git.ts";
+import { runGit, type GitRunner } from "../src/io/git.ts";
 import { readMetadataFromGit } from "../src/io/read-metadata.ts";
+import { git } from "./git-helpers.ts";
 
 test("shared Git discovery unions refs, deduplicates, and sorts", () => {
   const calls: string[][] = [];
@@ -112,11 +113,9 @@ test("shared Git discovery can match one ref without querying it twice", () => {
 });
 
 test("shared metadata reader returns null for missing paths and propagates unrelated Git errors", () => {
-  const missingError = Object.assign(new Error("git show failed"), {
-    stderr: Buffer.from("fatal: path 'flows/removed.flow-meta.xml' does not exist in 'new'"),
-  });
-  const missingRunner: GitRunner = () => {
-    throw missingError;
+  const missingRunner: GitRunner = (_repo, args) => {
+    assert.ok(args.includes("ls-tree"), "a missing path must not be read");
+    return "";
   };
   assert.equal(readMetadataFromGit("repo", "new", "flows/removed.flow-meta.xml", missingRunner), null);
 
@@ -157,4 +156,58 @@ test("Git reads large blobs and discovers both sides of a Unicode rename from a 
   assert.equal(readMetadataFromGit(subdir, "HEAD~", oldPath), xml);
   assert.equal(readMetadataFromGit(subdir, "HEAD", oldPath), null);
   assert.equal(readMetadataFromGit(subdir, "HEAD", newPath), xml);
+});
+
+test("shared metadata reader does not treat Git error wording as a missing path", () => {
+  for (const stderr of ["fatal: pathspec did not match", "fatal: path 'a.xml' does not exist in 'HEAD'"]) {
+    const error = Object.assign(new Error("git show failed"), { stderr });
+    const runner: GitRunner = (_repo, args) => {
+      if (args.includes("ls-tree")) return "a.xml\0";
+      throw error;
+    };
+    assert.throws(() => readMetadataFromGit("repo", "HEAD", "a.xml", runner), error);
+  }
+});
+
+test("shared metadata reader handles added and deleted files and rejects a bad ref", (t) => {
+  const repo = mkdtempSync(join(tmpdir(), "flow-delta-presence-"));
+  t.after(() => rmSync(repo, { force: true, recursive: true }));
+  git(repo, ["init", "-q"]);
+  writeFileSync(join(repo, "deleted.xml"), "<Flow>deleted</Flow>");
+  git(repo, ["add", "."]);
+  git(repo, ["commit", "-qm", "before"]);
+  const before = git(repo, ["rev-parse", "HEAD"]);
+  git(repo, ["rm", "-q", "deleted.xml"]);
+  writeFileSync(join(repo, "added.xml"), "<Flow>added</Flow>");
+  git(repo, ["add", "."]);
+  git(repo, ["commit", "-qm", "after"]);
+
+  assert.equal(readMetadataFromGit(repo, before, "added.xml"), null);
+  assert.equal(readMetadataFromGit(repo, "HEAD", "added.xml"), "<Flow>added</Flow>");
+  assert.equal(readMetadataFromGit(repo, before, "deleted.xml"), "<Flow>deleted</Flow>");
+  assert.equal(readMetadataFromGit(repo, "HEAD", "deleted.xml"), null);
+  assert.throws(() => readMetadataFromGit(repo, "no-such-ref", "added.xml"), /Not a valid object name/);
+});
+
+// Windows filenames cannot contain a colon.
+test(
+  "shared metadata reader treats pathspec magic in a filename literally",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const repo = mkdtempSync(join(tmpdir(), "flow-delta-pathspec-"));
+    t.after(() => rmSync(repo, { force: true, recursive: true }));
+    git(repo, ["init", "-q"]);
+    const names = [":c.xml", ":!b.xml", ":(top)e.xml"];
+    for (const name of names) writeFileSync(join(repo, name), `<Flow>${name}</Flow>`);
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-qm", "magic names"]);
+
+    for (const name of names) {
+      assert.equal(readMetadataFromGit(repo, "HEAD", name), `<Flow>${name}</Flow>`);
+    }
+  },
+);
+
+test("shared Git runner forces the C locale", () => {
+  assert.equal(runGit(".", ["-c", "alias.print-locale=!echo $LC_ALL", "print-locale"]), "C\n");
 });

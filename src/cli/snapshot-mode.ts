@@ -128,6 +128,8 @@ async function writeSnapshot(xml: string, input: SnapshotSource, context: RunCon
   const outline = context.format === "md";
   const parsed = await (outline ? parseOutlineFlow(xml) : new FlowParser(xml).generateFlowDefinition());
   const model = buildModel(parsed);
+  // Unlike buildFullModel, this leaves out resources: a snapshot diff has nowhere to show them, so
+  // extracting them would only add a way for an as-built render to fail.
   model.header = await extractFlowHeader(xml);
   const meta: SnapshotMeta = {
     flowName: model.flowName,
